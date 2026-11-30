@@ -8,7 +8,6 @@ import { useConfigStore } from "../stores/config";
 import { useVoiceStatusStore } from "../stores/voiceStatus";
 import type { DeviceConfig } from "../types";
 import DeviceStatus from "../components/DeviceStatus.vue";
-import BatteryLevelIcon from "../components/BatteryLevelIcon.vue";
 import CableVolRuler from "../components/CableVolRuler.vue";
 import KeyMappingStage from "../components/KeyMappingStage.vue";
 import { cableZoneForLevel } from "../utils/cableVolMeter";
@@ -2784,11 +2783,6 @@ async function retryLoadConfig() {
   font-size: 12px;
   font-weight: 400;
   color: var(--text, #1e293b);
-}
-.info-value-battery {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
 }
 @media (max-width: 720px) {
   .device-info-row {
