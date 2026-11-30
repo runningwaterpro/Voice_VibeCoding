@@ -26,13 +26,7 @@ pub struct XiaomiKeyEvent {
     pub button_id: String,
     pub label: String,
     /// "down" | "up"
-    #[serde(default = "default_key_phase")]
     pub phase: String,
-}
-
-#[allow(dead_code)] // referenced by serde default = "default_key_phase"
-fn default_key_phase() -> String {
-    "down".into()
 }
 
 #[derive(Clone, Serialize)]

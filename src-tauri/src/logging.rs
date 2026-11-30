@@ -25,11 +25,6 @@ fn is_noise(msg: &str) -> bool {
         "Shortcut captured",
         "capture started",
         "capture cancelled",
-        "polling armed",
-        "poll thread",
-        "Main window hidden",
-        "BLE scan",
-        "BLE scanning",
         "notify level=",
         "notify subscribed",
         "notify unsupported",
@@ -37,15 +32,6 @@ fn is_noise(msg: &str) -> bool {
         "CAPS received",
         "Raw Input",
         "SPECIAL KEY",
-        "hotkey monitor",
-        "Input device:",
-        "Output device:",
-        "Input config:",
-        "Output config:",
-        "Audio mixer",
-        "Audio UDP",
-        "Input devices:",
-        "Output devices:",
     ];
     NOISE.iter().any(|p| msg.contains(p))
 }

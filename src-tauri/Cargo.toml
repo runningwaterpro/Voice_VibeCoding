@@ -38,6 +38,7 @@ windows = { version = "0.58", features = [
     "Devices_Enumeration",
     "Storage_Streams",
     "Foundation",
+    "Foundation_Collections",
     "Win32_UI_Input",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
@@ -50,6 +51,7 @@ windows = { version = "0.58", features = [
     "Win32_System_Diagnostics_Debug",
     "Win32_System_Diagnostics_ToolHelp",
     "Win32_Foundation",
+    "Win32_Security",
     "Win32_System_Com",
 ] }
 cpal = "0.15"

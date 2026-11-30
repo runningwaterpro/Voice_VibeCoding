@@ -409,7 +409,7 @@ fn probe_via_cpal() -> (bool, bool) {
 
 #[cfg(target_os = "windows")]
 fn mmdevices_endpoint_label(props: &winreg::RegKey) -> String {
-    // 对齐 configure-xiaomi-audio.ps1 / Python native_audio
+    // 对齐 Python native_audio 的端点标签拼装
     const PKEY_DEVICE: &str = "{a45c254e-df1c-4efd-8020-67d146a850e0},2";
     const PKEY_ENDPOINT: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6";
     let mut parts: Vec<String> = Vec::new();
