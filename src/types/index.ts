@@ -16,6 +16,8 @@ export interface DeviceInfo {
   device_name: string | null;
   device_address: string | null;
   battery_level: number | null;
+  /** 最后一次读到电量的本机时间（epoch ms）；null = 从未读到 */
+  battery_observed_at: number | null;
 }
 
 export interface KeyAction {

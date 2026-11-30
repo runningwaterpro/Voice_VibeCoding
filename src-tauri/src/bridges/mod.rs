@@ -73,6 +73,10 @@ pub struct DeviceInfo {
     pub device_name: Option<String>,
     pub device_address: Option<String>,
     pub battery_level: Option<u8>,
+    /// 最后一次成功读到电量时的本机时间（epoch ms）。
+    /// 界面据此标注读数年龄；None 表示从未读到过。
+    #[serde(default)]
+    pub battery_observed_at: Option<u64>,
 }
 
 /// Global bridge state shared across the application
@@ -89,6 +93,7 @@ impl BridgeState {
                 device_name: None,
                 device_address: None,
                 battery_level: None,
+                battery_observed_at: None,
             }),
         }
     }
@@ -104,6 +109,7 @@ impl BridgeState {
             guard.device_name = None;
             guard.device_address = None;
             guard.battery_level = None;
+            guard.battery_observed_at = None;
         }
     }
 
@@ -128,6 +134,7 @@ impl BridgeState {
         }
         if let Some(b) = battery {
             guard.battery_level = Some(b);
+            guard.battery_observed_at = Some(now_ms());
         }
     }
 
@@ -136,4 +143,12 @@ impl BridgeState {
             BridgeType::Xiaomi => self.xiaomi.read().clone(),
         }
     }
+}
+
+/// 本机时间 → epoch 毫秒。读不到系统时间时返回 0（界面会显示为久远值）。
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }

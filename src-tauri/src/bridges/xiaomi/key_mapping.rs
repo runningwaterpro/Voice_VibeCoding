@@ -316,6 +316,8 @@ fn load_xiaomi_config(app: &AppHandle) -> Option<DeviceConfig> {
 
 /// 按下遥控器物理键后的统一处理
 pub fn on_remote_button(app: &AppHandle, button_id: &str, pressed: bool) {
+    // 按键事件说明遥控器此刻醒着：借这个时机刷新电量（会话循环内 5 分钟节流）。
+    crate::bridges::xiaomi::input_session::request_battery_read();
     if button_id == "voice" || button_id == "mic" {
         mark_direct_signal("voice");
         mark_direct_signal("mic");
