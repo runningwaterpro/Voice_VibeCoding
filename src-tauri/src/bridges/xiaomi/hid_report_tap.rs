@@ -5,7 +5,7 @@
 //!
 //! 生命周期：进程级单例。桥接重启不拆 hub；仅应用退出或配置禁用时 `stop_and_join`。
 
-use crate::bridges::xiaomi::ble_bridge::XiaomiButton;
+use crate::bridges::xiaomi::buttons::XiaomiButton;
 use crate::bridges::xiaomi::hid_tap_injector::launch_elevated_injector;
 use crate::bridges::xiaomi::hid_tap_runtime::{
     find_rc003_hidogatt_host_pid, gadget_archive_available, hid_tap_port,

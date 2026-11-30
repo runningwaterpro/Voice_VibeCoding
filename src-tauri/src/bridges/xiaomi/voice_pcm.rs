@@ -23,7 +23,6 @@ struct Client {
 static CLIENT: Mutex<Option<Client>> = Mutex::new(None);
 /// 热路径快速判断，避免每帧进 ensure_started / 抢锁探测
 static READY: AtomicBool = AtomicBool::new(false);
-static FIRST_PACKET: AtomicBool = AtomicBool::new(false);
 static WARMING: AtomicBool = AtomicBool::new(false);
 static WARMUP_GENERATION: AtomicU64 = AtomicU64::new(0);
 static START_LOCK: Mutex<()> = Mutex::new(());
@@ -181,10 +180,6 @@ pub fn is_ready() -> bool {
     READY.load(Ordering::Acquire)
 }
 
-pub fn first_packet_observed() -> bool {
-    FIRST_PACKET.load(Ordering::Acquire)
-}
-
 pub fn clear() -> Result<(), String> {
     let mut client = CLIENT.lock();
     let Some(c) = client.as_mut() else {
@@ -194,7 +189,6 @@ pub fn clear() -> Result<(), String> {
         .send_to(b"CLEAR", c.peer)
         .map_err(|e| e.to_string())?;
     c.have_prev = false;
-    FIRST_PACKET.store(false, Ordering::Release);
     Ok(())
 }
 
@@ -241,7 +235,6 @@ pub fn push_16k(samples: &[i16]) -> Result<(), String> {
     let udp_ok = match c.sock.send_to(&out, peer) {
         Ok(_) => {
             c.sent.fetch_add(1, Ordering::Relaxed);
-            FIRST_PACKET.store(true, Ordering::Release);
             true
         }
         Err(_) => {
@@ -264,7 +257,6 @@ pub fn stop() {
     WARMUP_GENERATION.fetch_add(1, Ordering::AcqRel);
     WARMING.store(false, Ordering::Release);
     READY.store(false, Ordering::Release);
-    FIRST_PACKET.store(false, Ordering::Release);
     if let Some(c) = CLIENT.lock().take() {
         // END：让 router 关流，勿用 CLEAR（CLEAR = 会话开始开流）
         let _ = c.sock.send_to(b"END", c.peer);

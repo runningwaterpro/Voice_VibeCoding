@@ -22,7 +22,6 @@ use std::time::{Duration, Instant};
 pub const DRIVER_ZIP_NAME: &str = "VBCABLE_Driver_Pack45.zip";
 pub const DRIVER_ZIP_SHA256: &str =
     "b950e39f01af1d04ea623c8f6d8eb9b6ea5c477c637295fabf20631c85116bfb";
-pub const CONFIGURE_SCRIPT_NAME: &str = "configure-xiaomi-audio.ps1";
 pub const DOWNLOAD_PAGE_URL: &str = "https://vb-audio.com/Cable/";
 pub const DOWNLOAD_ZIP_URL: &str =
     "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip";
@@ -134,12 +133,6 @@ pub fn find_driver_zip() -> Option<PathBuf> {
         }
     }
     None
-}
-
-pub fn find_configure_script() -> Option<PathBuf> {
-    asset_candidates(CONFIGURE_SCRIPT_NAME)
-        .into_iter()
-        .find(|p| p.is_file())
 }
 
 /// 官方安装器文件名（64 位优先 x64）

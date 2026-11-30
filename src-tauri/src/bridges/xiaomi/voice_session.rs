@@ -276,10 +276,6 @@ impl<A: VoiceSessionAdapters> VoiceSession<A> {
         &self.adapters
     }
 
-    pub fn adapters_mut(&mut self) -> &mut A {
-        &mut self.adapters
-    }
-
     /// Handle an event from the current BLE generation.
     pub fn handle(&mut self, event: VoiceEvent) -> VoiceSnapshot {
         self.handle_from(self.generation, event)

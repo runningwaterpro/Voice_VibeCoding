@@ -209,11 +209,6 @@ pub fn on_output_pcm(samples: &[i16], udp_ok: bool) {
     emit_if_needed(false);
 }
 
-/// 兼容旧调用：整段 samples 视为增益后送声
-pub fn on_pcm(samples: &[i16], udp_ok: bool) {
-    on_output_pcm(samples, udp_ok);
-}
-
 /// RMS 为主（诚实反映响度）；峰值仅 15% 权重，避免瞬时尖刺抬满标尺
 fn analyze(samples: &[i16], with_waveform: bool) -> (f32, [f32; WAVE_BINS]) {
     let mut peak = 0i32;

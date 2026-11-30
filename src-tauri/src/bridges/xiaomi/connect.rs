@@ -110,9 +110,6 @@ pub fn diagnose_voice(bridge_alive: bool) -> VoiceDiag {
 
 /// Android TV Voice-over-BLE 服务 UUID（与 Python `atvv_record.VOICE_SERVICE_UUID` 一致）
 pub const VOICE_SERVICE_UUID: &str = "ab5e0001-5a21-4f05-bc7d-af01f617b664";
-pub const VOICE_TX_UUID: &str = "ab5e0002-5a21-4f05-bc7d-af01f617b664";
-pub const VOICE_AUDIO_UUID: &str = "ab5e0003-5a21-4f05-bc7d-af01f617b664";
-pub const VOICE_CONTROL_UUID: &str = "ab5e0004-5a21-4f05-bc7d-af01f617b664";
 
 /// 小米遥控器 2 Pro 硬件 token（Windows 接口 ID 中的 VID/PID）
 pub const XIAOMI_2_PRO_HARDWARE_TOKEN: &str = "dev_vid&012717_pid&32b8";

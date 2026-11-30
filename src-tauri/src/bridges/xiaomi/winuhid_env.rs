@@ -17,10 +17,6 @@ pub fn download_zip_url() -> String {
     )
 }
 
-pub fn download_zip_filename() -> String {
-    format!("WinUHid_Manual_{}.zip", env!("CARGO_PKG_VERSION"))
-}
-
 pub const MANUAL_FOLDER_NAME: &str = "Voice VibeCoding WinUHid 手动安装";
 
 static REPROBE_STOP: AtomicBool = AtomicBool::new(false);
@@ -459,20 +455,6 @@ fn should_run_post_reboot_repair(
         Some(up) => age > up,
         None => true,
     }
-}
-
-fn script_requests_reboot(result_raw: &str, exit_code: Option<i32>) -> bool {
-    let raw_l = result_raw.to_ascii_lowercase();
-    raw_l.contains("restart required") || result_raw.contains("需要重启") || exit_code == Some(3010)
-}
-
-fn script_device_not_accessible(result_raw: &str, stdout: &str) -> bool {
-    let blob = format!("{result_raw}\n{stdout}").to_ascii_lowercase();
-    blob.contains("device not accessible") || blob.contains("retry auto-repair")
-}
-
-fn reboot_required_message() -> &'static str {
-    "驱动已安装，必须重启 Windows 后虚拟键盘才会生效。重启后若仍未就绪，会自动完成剩余步骤。"
 }
 
 pub fn cancel_runtime_reprobe() {

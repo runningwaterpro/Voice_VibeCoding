@@ -257,11 +257,6 @@ impl ConfigManager {
         Ok(config)
     }
 
-    /// 使缓存失效（外部改文件时可选调用）
-    pub fn invalidate_device_config(&self, device: &str) {
-        self.device_cache.lock().remove(device);
-    }
-
     /// 对齐 Python schema 升级：补齐缺失的默认绑定/别名，不覆盖用户已有项
     fn merge_xiaomi_defaults(config: &mut DeviceConfig) {
         let defaults = Self::default_config_for("xiaomi");
