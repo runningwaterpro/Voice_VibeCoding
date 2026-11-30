@@ -606,7 +606,7 @@ fn windows_run_input_session(
         // 覆盖「设备已更新但推送被节流/漏发」的情况；无按键时只做低频看门狗。
         let battery_wake = take_battery_read_request();
         if let Some(ch) = battery_ch.as_ref() {
-            let quiet = battery_quiet_for(app);
+            let quiet = battery_quiet_for(&app);
             let stale = quiet.map_or(true, |q| q >= BATTERY_STALE_TRIGGER);
             let quiet_long = quiet.map_or(true, |q| q >= BATTERY_VIGILANCE_INTERVAL);
             let due = (battery_wake && stale)
@@ -625,7 +625,7 @@ fn windows_run_input_session(
                             );
                             battery_fail_streak = 0;
                         }
-                        let changed = battery_level_changed(app, level);
+                        let changed = battery_level_changed(&app, level);
                         log::info!("XIAOMI BATTERY read level={level}% changed={changed}");
                         publish_battery(&app, level, false);
                     }
