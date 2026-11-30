@@ -28,51 +28,9 @@ const batteryRaw = computed(() => bridge.devices.xiaomi.battery_level);
 const batteryText = computed(() =>
   batteryRaw.value == null ? "—" : `${Math.round(batteryRaw.value)}%`,
 );
-
-/** 读数的年龄必须直接显示在 chip 上：放进 tooltip 等于没显示，用户不会去 hover。 */
-const BATTERY_STALE_AFTER_MS = 30 * 60 * 1000;
-const nowTick = ref(Date.now());
-let nowTimer: ReturnType<typeof setInterval> | null = null;
-
-const batteryObservedAt = computed(() => bridge.devices.xiaomi.battery_observed_at);
-const batteryAgeMs = computed(() => {
-  const at = batteryObservedAt.value;
-  if (at == null) return null;
-  return Math.max(0, nowTick.value - at);
-});
-const batteryAgeText = computed(() => {
-  const age = batteryAgeMs.value;
-  if (age == null) return "更新时间未知";
-  const mins = Math.floor(age / 60000);
-  if (mins < 1) return "刚刚更新";
-  if (mins < 60) return `${mins} 分钟前`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 48) return `${hours} 小时前`;
-  return `${Math.floor(hours / 24)} 天前`;
-});
-/** chip 里能放下的短版本：刚刚 / 12分 / 2时 / 3天 */
-const batteryAgeShort = computed(() => {
-  const age = batteryAgeMs.value;
-  if (age == null) return "";
-  const mins = Math.floor(age / 60000);
-  if (mins < 1) return "刚刚";
-  if (mins < 60) return `${mins}分`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 48) return `${hours}时`;
-  return `${Math.floor(hours / 24)}天`;
-});
-const batteryStale = computed(() => {
-  const age = batteryAgeMs.value;
-  return age != null && age >= BATTERY_STALE_AFTER_MS;
-});
-const batteryTitle = computed(() => {
-  if (batteryRaw.value == null) return "遥控器电池电量（尚未读到）";
-  return `遥控器电池电量 ${Math.round(batteryRaw.value)}% · ${batteryAgeText.value}`;
-});
 const batteryTone = computed(() => {
   const v = batteryRaw.value;
   if (v == null) return "unknown";
-  if (batteryStale.value) return "stale";
   if (v <= 15) return "crit";
   if (v <= 30) return "low";
   return "ok";
@@ -126,19 +84,11 @@ onMounted(async () => {
   }
   document.addEventListener("visibilitychange", onVisibility);
   onVisibility();
-  // 电量读数的「多久前」需要自己走时间，不能靠轮询触发重算。
-  nowTimer = setInterval(() => {
-    nowTick.value = Date.now();
-  }, 30000);
 });
 
 onUnmounted(() => {
   document.removeEventListener("visibilitychange", onVisibility);
   stopHostPoll();
-  if (nowTimer != null) {
-    clearInterval(nowTimer);
-    nowTimer = null;
-  }
 });
 
 </script>
@@ -161,8 +111,8 @@ onUnmounted(() => {
     <div
       class="battery-chip"
       :class="`is-${batteryTone}`"
-      :title="batteryTitle"
-      :aria-label="batteryTitle"
+      title="遥控器电池电量"
+      aria-label="遥控器电池"
     >
       <svg class="battery-ico" viewBox="0 0 24 24" aria-hidden="true">
         <rect x="2" y="7" width="17" height="10" rx="2" fill="none" stroke="currentColor" stroke-width="1.5" />
@@ -170,7 +120,6 @@ onUnmounted(() => {
         <rect class="battery-fill" x="4" y="9" width="10" height="6" rx="1" fill="currentColor" />
       </svg>
       <span>{{ batteryText }}</span>
-      <span v-if="batteryAgeShort" class="battery-age">· {{ batteryAgeShort }}</span>
     </div>
 
     <div class="nav-actions">
@@ -278,11 +227,6 @@ onUnmounted(() => {
   height: 14px;
   color: var(--success);
 }
-/* 读数年龄：常驻显示，不依赖 hover */
-.battery-chip .battery-age {
-  font-size: 10.5px;
-  opacity: 0.6;
-}
 .battery-chip.is-low .battery-ico {
   color: var(--warning);
 }
@@ -290,14 +234,6 @@ onUnmounted(() => {
   color: var(--danger);
 }
 .battery-chip.is-unknown .battery-ico {
-  color: var(--dim, #5c6673);
-}
-/* 读数超过 1 小时：数值仍显示，但降色 + 虚线边表示「不是现值」 */
-.battery-chip.is-stale {
-  color: var(--dim, #5c6673);
-  border-style: dashed;
-}
-.battery-chip.is-stale .battery-ico {
   color: var(--dim, #5c6673);
 }
 .single-device-label {

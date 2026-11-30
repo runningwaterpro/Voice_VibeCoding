@@ -40,24 +40,11 @@ fn take_force_atvv_retry() -> bool {
     FORCE_ATVV_RETRY.swap(false, Ordering::SeqCst)
 }
 
-/// 唤醒证据触发的电量读：按键/语音事件置位，会话循环节流消费。
-static BATTERY_READ_REQUEST: AtomicBool = AtomicBool::new(false);
-
-/// 两次电量读的最小间隔。遥控器醒着时读一次约 0.01 µAh，这个下限
-/// 只为压掉「设备睡着时的失败读」（失败读要走到超时，成本远高于成功读）。
-const BATTERY_MIN_INTERVAL: Duration = Duration::from_secs(5 * 60);
-/// 没有唤醒事件时的兜底刷新间隔。
-const BATTERY_FALLBACK_INTERVAL: Duration = Duration::from_secs(10 * 60);
-
-/// 任意按键/语音事件都说明遥控器此刻醒着，是读电量最划算的时机。
-/// 只置标志；真正的读取由会话循环在 5 分钟下限内执行一次。
-pub fn request_battery_read() {
-    BATTERY_READ_REQUEST.store(true, Ordering::SeqCst);
-}
-
-fn take_battery_read_request() -> bool {
-    BATTERY_READ_REQUEST.swap(false, Ordering::SeqCst)
-}
+/// 设备值变化时会自己 Notify（实测从值变化到界面更新 < 1 秒），所以主动读
+/// 只在「长时间没有任何推送」时做一次，用来发现 Notify 通道已经失效。
+const BATTERY_VIGILANCE_INTERVAL: Duration = Duration::from_secs(20 * 60);
+/// 两次兜底读的最小间隔，避免通道失效后连续失败读。
+const BATTERY_RETRY_INTERVAL: Duration = Duration::from_secs(10 * 60);
 
 const HID_SERVICE: u128 = 0x00001812_0000_1000_8000_00805f9b34fb;
 const HID_REPORT: u128 = 0x00002a4d_0000_1000_8000_00805f9b34fb;
@@ -599,13 +586,11 @@ fn windows_run_input_session(
             since_pcm_warm = Instant::now();
             voice_pcm::warmup_async();
         }
-        // 电量：优先在「遥控器醒着」的证据上读（按键/语音事件都会置位），
-        // 无事件时 10 分钟兜底。设备睡着时的读只会超时，读多少次都不成功，
-        // 所以用 5 分钟下限压掉这些失败读，而不是靠缩短间隔去碰运气。
-        let battery_wake = take_battery_read_request();
+        // 电量：Notify 已经在推送真实值，主动读只作为「通道是否还活着」的兜底。
         if let Some(ch) = battery_ch.as_ref() {
-            let due = (battery_wake && since_batt.elapsed() >= BATTERY_MIN_INTERVAL)
-                || since_batt.elapsed() >= BATTERY_FALLBACK_INTERVAL
+            let quiet = battery_quiet_for(app);
+            let due = (quiet.is_some_and(|q| q >= BATTERY_VIGILANCE_INTERVAL)
+                && since_batt.elapsed() >= BATTERY_RETRY_INTERVAL)
                 || (!battery_known
                     && battery_fail_streak < 3
                     && since_batt.elapsed() >= Duration::from_secs(3));
@@ -663,6 +648,22 @@ fn publish_connected(app: &AppHandle) {
     if let Some(state) = app.try_state::<BridgeState>() {
         state.update_status(BridgeType::Xiaomi, BridgeStatus::Connected);
     }
+}
+
+/// 距上次成功写到电量（读或 Notify）过去了多久；从未有时为 None。
+#[cfg(target_os = "windows")]
+fn battery_quiet_for(app: &AppHandle) -> Option<Duration> {
+    use crate::bridges::{BridgeState, BridgeType};
+    use tauri::Manager;
+
+    let at = app
+        .try_state::<BridgeState>()
+        .and_then(|s| s.get_info(BridgeType::Xiaomi).battery_observed_at)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    Some(Duration::from_millis(now.saturating_sub(at)))
 }
 
 /// 当前显示的电量是否已经等于 `level`（用于抑制重复日志与重复 UI 消息）。
