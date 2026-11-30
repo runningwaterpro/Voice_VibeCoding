@@ -29,8 +29,8 @@ const batteryText = computed(() =>
   batteryRaw.value == null ? "—" : `${Math.round(batteryRaw.value)}%`,
 );
 
-/** 读数只在遥控器醒着时才拿得到，所以必须同时呈现「多久前读的」，否则旧值会被当成现值。 */
-const BATTERY_STALE_AFTER_MS = 60 * 60 * 1000;
+/** 读数的年龄必须直接显示在 chip 上：放进 tooltip 等于没显示，用户不会去 hover。 */
+const BATTERY_STALE_AFTER_MS = 30 * 60 * 1000;
 const nowTick = ref(Date.now());
 let nowTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -49,6 +49,17 @@ const batteryAgeText = computed(() => {
   const hours = Math.floor(mins / 60);
   if (hours < 48) return `${hours} 小时前`;
   return `${Math.floor(hours / 24)} 天前`;
+});
+/** chip 里能放下的短版本：刚刚 / 12分 / 2时 / 3天 */
+const batteryAgeShort = computed(() => {
+  const age = batteryAgeMs.value;
+  if (age == null) return "";
+  const mins = Math.floor(age / 60000);
+  if (mins < 1) return "刚刚";
+  if (mins < 60) return `${mins}分`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 48) return `${hours}时`;
+  return `${Math.floor(hours / 24)}天`;
 });
 const batteryStale = computed(() => {
   const age = batteryAgeMs.value;
@@ -159,6 +170,7 @@ onUnmounted(() => {
         <rect class="battery-fill" x="4" y="9" width="10" height="6" rx="1" fill="currentColor" />
       </svg>
       <span>{{ batteryText }}</span>
+      <span v-if="batteryAgeShort" class="battery-age">· {{ batteryAgeShort }}</span>
     </div>
 
     <div class="nav-actions">
@@ -265,6 +277,11 @@ onUnmounted(() => {
   width: 14px;
   height: 14px;
   color: var(--success);
+}
+/* 读数年龄：常驻显示，不依赖 hover */
+.battery-chip .battery-age {
+  font-size: 10.5px;
+  opacity: 0.6;
 }
 .battery-chip.is-low .battery-ico {
   color: var(--warning);

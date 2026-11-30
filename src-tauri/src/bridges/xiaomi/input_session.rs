@@ -420,12 +420,16 @@ fn windows_run_input_session(
     // ---- Battery Level（0x180F / 0x2A19）----
     // 与 ATVV 解耦：语音通道失败时仍应能显示电量
     let mut battery_ch: Option<GattCharacteristic> = None;
-    let mut last_battery: Option<u8> = None;
+    // 本会话是否已经拿到过一个电量值（只用于连上后的快速补读判断）
+    let mut battery_known = false;
     if let Some(batt) = battery_service.as_ref() {
         match setup_battery_monitor(&app, batt, &mut tokens) {
             Ok(ch) => {
                 match read_battery_level(&ch) {
-                    Ok(level) => publish_battery(&app, level, &mut last_battery, true),
+                    Ok(level) => {
+                        publish_battery(&app, level, true);
+                        battery_known = true;
+                    }
                     Err(e) => log::info!("XIAOMI BATTERY read failed at session start: {e}"),
                 }
                 battery_ch = Some(ch);
@@ -602,20 +606,21 @@ fn windows_run_input_session(
         if let Some(ch) = battery_ch.as_ref() {
             let due = (battery_wake && since_batt.elapsed() >= BATTERY_MIN_INTERVAL)
                 || since_batt.elapsed() >= BATTERY_FALLBACK_INTERVAL
-                || (last_battery.is_none()
+                || (!battery_known
                     && battery_fail_streak < 3
                     && since_batt.elapsed() >= Duration::from_secs(3));
             if due {
                 since_batt = Instant::now();
                 match read_battery_level(ch) {
                     Ok(level) => {
+                        battery_known = true;
                         if battery_fail_streak > 0 {
                             log::info!(
                                 "XIAOMI BATTERY read recovered after {battery_fail_streak} failures"
                             );
                             battery_fail_streak = 0;
                         }
-                        publish_battery(&app, level, &mut last_battery, false);
+                        publish_battery(&app, level, false);
                     }
                     Err(e) => {
                         battery_fail_streak += 1;
@@ -660,13 +665,25 @@ fn publish_connected(app: &AppHandle) {
     }
 }
 
+/// 当前显示的电量是否已经等于 `level`（用于抑制重复日志与重复 UI 消息）。
 #[cfg(target_os = "windows")]
-fn publish_battery(app: &AppHandle, level: u8, last: &mut Option<u8>, force_log: bool) {
+fn battery_level_changed(app: &AppHandle, level: u8) -> bool {
     use crate::bridges::{BridgeState, BridgeType};
     use tauri::Manager;
 
-    let changed = last.map(|v| v != level).unwrap_or(true);
-    *last = Some(level);
+    app.try_state::<BridgeState>()
+        .map(|s| s.get_info(BridgeType::Xiaomi).battery_level != Some(level))
+        .unwrap_or(true)
+}
+
+#[cfg(target_os = "windows")]
+fn publish_battery(app: &AppHandle, level: u8, force_log: bool) {
+    use crate::bridges::{BridgeState, BridgeType};
+    use tauri::Manager;
+
+    // 变化判定对齐 BridgeState 而不是会话局部变量：Notify 也写状态，
+    // 否则 Notify 之后紧跟的那次读会重复记一条同样的值。
+    let changed = battery_level_changed(app, level);
     if let Some(state) = app.try_state::<BridgeState>() {
         state.update_device_info(BridgeType::Xiaomi, None, None, Some(level));
     }
@@ -744,6 +761,7 @@ fn setup_battery_monitor(
                                 let Some(level) = battery_level_byte(data[0]) else {
                                     return Ok(());
                                 };
+                                let changed = battery_level_changed(&app2, level);
                                 if let Some(state) = app2.try_state::<BridgeState>() {
                                     state.update_device_info(
                                         BridgeType::Xiaomi,
@@ -752,7 +770,9 @@ fn setup_battery_monitor(
                                         Some(level),
                                     );
                                 }
-                                emit_message(&app2, &format!("电量 {level}%"));
+                                if changed {
+                                    emit_message(&app2, &format!("电量 {level}%"));
+                                }
                                 log::info!("XIAOMI BATTERY notify level={level}%");
                             }
                         }
