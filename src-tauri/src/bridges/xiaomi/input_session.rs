@@ -816,7 +816,9 @@ fn read_battery_level(
         return Err("empty value".into());
     }
     let mut data = [0u8; 1];
-    reader.ReadBytes(&mut data).map_err(|e| format!("read bytes: {e}"))?;
+    reader
+        .ReadBytes(&mut data)
+        .map_err(|e| format!("read bytes: {e}"))?;
     battery_level_byte(data[0]).ok_or_else(|| "unknown (0xFF)".to_string())
 }
 
