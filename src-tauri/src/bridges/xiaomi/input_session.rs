@@ -40,11 +40,26 @@ fn take_force_atvv_retry() -> bool {
     FORCE_ATVV_RETRY.swap(false, Ordering::SeqCst)
 }
 
-/// 设备值变化时会自己 Notify（实测从值变化到界面更新 < 1 秒），所以主动读
-/// 只在「长时间没有任何推送」时做一次，用来发现 Notify 通道已经失效。
+/// 唤醒证据：按键/语音事件置位，会话循环消费。
+static BATTERY_READ_REQUEST: AtomicBool = AtomicBool::new(false);
+
+/// 设备值变化时会自己 Notify（实测设备产出值到界面 < 1 秒），Notify 是主来源。
+/// 上次读数超过这个年龄时，一次唤醒值得补读一次——覆盖「设备已更新但推送
+/// 被节流/漏发」这种无法排除的情况。
+const BATTERY_STALE_TRIGGER: Duration = Duration::from_secs(5 * 60);
+/// 完全没有唤醒时的兜底间隔（只用来发现 Notify 通道已死）。
 const BATTERY_VIGILANCE_INTERVAL: Duration = Duration::from_secs(20 * 60);
 /// 两次兜底读的最小间隔，避免通道失效后连续失败读。
 const BATTERY_RETRY_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// 任何按键/语音事件都说明遥控器此刻醒着；是否真的读由会话循环按年龄判断。
+pub fn request_battery_read() {
+    BATTERY_READ_REQUEST.store(true, Ordering::SeqCst);
+}
+
+fn take_battery_read_request() -> bool {
+    BATTERY_READ_REQUEST.swap(false, Ordering::SeqCst)
+}
 
 const HID_SERVICE: u128 = 0x00001812_0000_1000_8000_00805f9b34fb;
 const HID_REPORT: u128 = 0x00002a4d_0000_1000_8000_00805f9b34fb;
@@ -414,6 +429,7 @@ fn windows_run_input_session(
             Ok(ch) => {
                 match read_battery_level(&ch) {
                     Ok(level) => {
+                        log::info!("XIAOMI BATTERY read level={level}% (session start)");
                         publish_battery(&app, level, true);
                         battery_known = true;
                     }
@@ -586,11 +602,15 @@ fn windows_run_input_session(
             since_pcm_warm = Instant::now();
             voice_pcm::warmup_async();
         }
-        // 电量：Notify 已经在推送真实值，主动读只作为「通道是否还活着」的兜底。
+        // 电量：Notify 是主来源。按键唤醒时若上次读数已超过 5 分钟，补读一次，
+        // 覆盖「设备已更新但推送被节流/漏发」的情况；无按键时只做低频看门狗。
+        let battery_wake = take_battery_read_request();
         if let Some(ch) = battery_ch.as_ref() {
             let quiet = battery_quiet_for(app);
-            let due = (quiet.is_some_and(|q| q >= BATTERY_VIGILANCE_INTERVAL)
-                && since_batt.elapsed() >= BATTERY_RETRY_INTERVAL)
+            let stale = quiet.map_or(true, |q| q >= BATTERY_STALE_TRIGGER);
+            let quiet_long = quiet.map_or(true, |q| q >= BATTERY_VIGILANCE_INTERVAL);
+            let due = (battery_wake && stale)
+                || (quiet_long && since_batt.elapsed() >= BATTERY_RETRY_INTERVAL)
                 || (!battery_known
                     && battery_fail_streak < 3
                     && since_batt.elapsed() >= Duration::from_secs(3));
@@ -605,6 +625,8 @@ fn windows_run_input_session(
                             );
                             battery_fail_streak = 0;
                         }
+                        let changed = battery_level_changed(app, level);
+                        log::info!("XIAOMI BATTERY read level={level}% changed={changed}");
                         publish_battery(&app, level, false);
                     }
                     Err(e) => {
@@ -678,19 +700,18 @@ fn battery_level_changed(app: &AppHandle, level: u8) -> bool {
 }
 
 #[cfg(target_os = "windows")]
-fn publish_battery(app: &AppHandle, level: u8, force_log: bool) {
+fn publish_battery(app: &AppHandle, level: u8, force_emit: bool) {
     use crate::bridges::{BridgeState, BridgeType};
     use tauri::Manager;
 
     // 变化判定对齐 BridgeState 而不是会话局部变量：Notify 也写状态，
-    // 否则 Notify 之后紧跟的那次读会重复记一条同样的值。
+    // 否则 Notify 之后紧跟的那次读会重复推一条同样的值。
     let changed = battery_level_changed(app, level);
     if let Some(state) = app.try_state::<BridgeState>() {
         state.update_device_info(BridgeType::Xiaomi, None, None, Some(level));
     }
-    if force_log || changed {
+    if force_emit || changed {
         emit_message(app, &format!("电量 {level}%"));
-        log::info!("XIAOMI BATTERY level={level}%");
     }
 }
 
@@ -774,7 +795,9 @@ fn setup_battery_monitor(
                                 if changed {
                                     emit_message(&app2, &format!("电量 {level}%"));
                                 }
-                                log::info!("XIAOMI BATTERY notify level={level}%");
+                                log::info!(
+                                    "XIAOMI BATTERY notify level={level}% changed={changed}"
+                                );
                             }
                         }
                     }
