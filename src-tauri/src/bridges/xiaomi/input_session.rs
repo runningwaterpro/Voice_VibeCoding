@@ -40,6 +40,27 @@ fn take_force_atvv_retry() -> bool {
     FORCE_ATVV_RETRY.swap(false, Ordering::SeqCst)
 }
 
+/// 唤醒证据：按键/语音事件置位，会话循环消费。
+static BATTERY_READ_REQUEST: AtomicBool = AtomicBool::new(false);
+
+/// 设备值变化时会自己 Notify（实测设备产出值到界面 < 1 秒），Notify 是主来源。
+/// 上次读数超过这个年龄时，一次唤醒值得补读一次——覆盖「设备已更新但推送
+/// 被节流/漏发」这种无法排除的情况。
+const BATTERY_STALE_TRIGGER: Duration = Duration::from_secs(5 * 60);
+/// 完全没有唤醒时的兜底间隔（只用来发现 Notify 通道已死）。
+const BATTERY_VIGILANCE_INTERVAL: Duration = Duration::from_secs(20 * 60);
+/// 两次兜底读的最小间隔，避免通道失效后连续失败读。
+const BATTERY_RETRY_INTERVAL: Duration = Duration::from_secs(10 * 60);
+
+/// 任何按键/语音事件都说明遥控器此刻醒着；是否真的读由会话循环按年龄判断。
+pub fn request_battery_read() {
+    BATTERY_READ_REQUEST.store(true, Ordering::SeqCst);
+}
+
+fn take_battery_read_request() -> bool {
+    BATTERY_READ_REQUEST.swap(false, Ordering::SeqCst)
+}
+
 const HID_SERVICE: u128 = 0x00001812_0000_1000_8000_00805f9b34fb;
 const HID_REPORT: u128 = 0x00002a4d_0000_1000_8000_00805f9b34fb;
 const HID_REPORT_REFERENCE: u128 = 0x00002908_0000_1000_8000_00805f9b34fb;
@@ -401,12 +422,18 @@ fn windows_run_input_session(
     // ---- Battery Level（0x180F / 0x2A19）----
     // 与 ATVV 解耦：语音通道失败时仍应能显示电量
     let mut battery_ch: Option<GattCharacteristic> = None;
-    let mut last_battery: Option<u8> = None;
+    // 本会话是否已经拿到过一个电量值（只用于连上后的快速补读判断）
+    let mut battery_known = false;
     if let Some(batt) = battery_service.as_ref() {
         match setup_battery_monitor(&app, batt, &mut tokens) {
             Ok(ch) => {
-                if let Some(level) = read_battery_level(&ch) {
-                    publish_battery(&app, level, &mut last_battery, true);
+                match read_battery_level(&ch) {
+                    Ok(level) => {
+                        log::info!("XIAOMI BATTERY read level={level}% (session start)");
+                        publish_battery(&app, level, true);
+                        battery_known = true;
+                    }
+                    Err(e) => log::info!("XIAOMI BATTERY read failed at session start: {e}"),
                 }
                 battery_ch = Some(ch);
             }
@@ -492,6 +519,7 @@ fn windows_run_input_session(
     );
 
     let mut since_batt = Instant::now();
+    let mut battery_fail_streak: u32 = 0;
     let mut since_pcm_warm = Instant::now();
     let mut since_atvv_retry = Instant::now();
     let mut atvv_periodic_failures: u32 = 0;
@@ -574,14 +602,39 @@ fn windows_run_input_session(
             since_pcm_warm = Instant::now();
             voice_pcm::warmup_async();
         }
+        // 电量：Notify 是主来源。按键唤醒时若上次读数已超过 5 分钟，补读一次，
+        // 覆盖「设备已更新但推送被节流/漏发」的情况；无按键时只做低频看门狗。
+        let battery_wake = take_battery_read_request();
         if let Some(ch) = battery_ch.as_ref() {
-            // ponytail: 60s 轮询，变化时通过事件推送前端，前端不再主动轮询电量
-            let due = since_batt.elapsed() >= Duration::from_secs(60)
-                || (last_battery.is_none() && since_batt.elapsed() >= Duration::from_secs(3));
+            let quiet = battery_quiet_for(&app);
+            let stale = quiet.map_or(true, |q| q >= BATTERY_STALE_TRIGGER);
+            let quiet_long = quiet.map_or(true, |q| q >= BATTERY_VIGILANCE_INTERVAL);
+            let due = (battery_wake && stale)
+                || (quiet_long && since_batt.elapsed() >= BATTERY_RETRY_INTERVAL)
+                || (!battery_known
+                    && battery_fail_streak < 3
+                    && since_batt.elapsed() >= Duration::from_secs(3));
             if due {
                 since_batt = Instant::now();
-                if let Some(level) = read_battery_level(ch) {
-                    publish_battery(&app, level, &mut last_battery, false);
+                match read_battery_level(ch) {
+                    Ok(level) => {
+                        battery_known = true;
+                        if battery_fail_streak > 0 {
+                            log::info!(
+                                "XIAOMI BATTERY read recovered after {battery_fail_streak} failures"
+                            );
+                            battery_fail_streak = 0;
+                        }
+                        let changed = battery_level_changed(&app, level);
+                        log::info!("XIAOMI BATTERY read level={level}% changed={changed}");
+                        publish_battery(&app, level, false);
+                    }
+                    Err(e) => {
+                        battery_fail_streak += 1;
+                        if battery_fail_streak == 1 {
+                            log::info!("XIAOMI BATTERY read failed: {e}");
+                        }
+                    }
                 }
             }
         }
@@ -619,19 +672,46 @@ fn publish_connected(app: &AppHandle) {
     }
 }
 
+/// 距上次成功写到电量（读或 Notify）过去了多久；从未有时为 None。
 #[cfg(target_os = "windows")]
-fn publish_battery(app: &AppHandle, level: u8, last: &mut Option<u8>, force_log: bool) {
+fn battery_quiet_for(app: &AppHandle) -> Option<Duration> {
     use crate::bridges::{BridgeState, BridgeType};
     use tauri::Manager;
 
-    let changed = last.map(|v| v != level).unwrap_or(true);
-    *last = Some(level);
+    let at = app
+        .try_state::<BridgeState>()
+        .and_then(|s| s.get_info(BridgeType::Xiaomi).battery_observed_at)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    Some(Duration::from_millis(now.saturating_sub(at)))
+}
+
+/// 当前显示的电量是否已经等于 `level`（用于抑制重复日志与重复 UI 消息）。
+#[cfg(target_os = "windows")]
+fn battery_level_changed(app: &AppHandle, level: u8) -> bool {
+    use crate::bridges::{BridgeState, BridgeType};
+    use tauri::Manager;
+
+    app.try_state::<BridgeState>()
+        .map(|s| s.get_info(BridgeType::Xiaomi).battery_level != Some(level))
+        .unwrap_or(true)
+}
+
+#[cfg(target_os = "windows")]
+fn publish_battery(app: &AppHandle, level: u8, force_emit: bool) {
+    use crate::bridges::{BridgeState, BridgeType};
+    use tauri::Manager;
+
+    // 变化判定对齐 BridgeState 而不是会话局部变量：Notify 也写状态，
+    // 否则 Notify 之后紧跟的那次读会重复推一条同样的值。
+    let changed = battery_level_changed(app, level);
     if let Some(state) = app.try_state::<BridgeState>() {
         state.update_device_info(BridgeType::Xiaomi, None, None, Some(level));
     }
-    if force_log || changed {
+    if force_emit || changed {
         emit_message(app, &format!("电量 {level}%"));
-        log::info!("XIAOMI BATTERY level={level}%");
     }
 }
 
@@ -644,6 +724,7 @@ fn setup_battery_monitor(
         windows::Foundation::EventRegistrationToken,
     )>,
 ) -> Result<windows::Devices::Bluetooth::GenericAttributeProfile::GattCharacteristic, String> {
+    use crate::bridges::{BridgeState, BridgeType};
     use tauri::Manager;
     use windows::core::GUID;
     use windows::Devices::Bluetooth::BluetoothCacheMode;
@@ -699,18 +780,24 @@ fn setup_battery_monitor(
                         if len > 0 {
                             let mut data = [0u8; 1];
                             if reader.ReadBytes(&mut data).is_ok() {
-                                let level = data[0].min(100);
-                                if let Some(state) = app2.try_state::<crate::bridges::BridgeState>()
-                                {
+                                let Some(level) = battery_level_byte(data[0]) else {
+                                    return Ok(());
+                                };
+                                let changed = battery_level_changed(&app2, level);
+                                if let Some(state) = app2.try_state::<BridgeState>() {
                                     state.update_device_info(
-                                        crate::bridges::BridgeType::Xiaomi,
+                                        BridgeType::Xiaomi,
                                         None,
                                         None,
                                         Some(level),
                                     );
                                 }
-                                emit_message(&app2, &format!("电量 {level}%"));
-                                log::info!("XIAOMI BATTERY notify level={level}%");
+                                if changed {
+                                    emit_message(&app2, &format!("电量 {level}%"));
+                                }
+                                log::info!(
+                                    "XIAOMI BATTERY notify level={level}% changed={changed}"
+                                );
                             }
                         }
                     }
@@ -739,31 +826,44 @@ fn setup_battery_monitor(
     Ok(ch)
 }
 
+/// BLE Battery Level (0x2A19) 把 0xFF 当作「未知」，其余按百分比截断。
+#[cfg(target_os = "windows")]
+fn battery_level_byte(raw: u8) -> Option<u8> {
+    if raw == 0xFF {
+        None
+    } else {
+        Some(raw.min(100))
+    }
+}
+
 #[cfg(target_os = "windows")]
 fn read_battery_level(
     ch: &windows::Devices::Bluetooth::GenericAttributeProfile::GattCharacteristic,
-) -> Option<u8> {
+) -> Result<u8, String> {
     use windows::Devices::Bluetooth::BluetoothCacheMode;
     use windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus;
     use windows::Storage::Streams::DataReader;
 
     let result = ch
         .ReadValueWithCacheModeAsync(BluetoothCacheMode::Uncached)
-        .ok()?
+        .map_err(|e| format!("read request: {e}"))?
         .get()
-        .ok()?;
-    if result.Status().ok() != Some(GattCommunicationStatus::Success) {
-        return None;
+        .map_err(|e| format!("read await: {e}"))?;
+    let status = result.Status().map_err(|e| format!("status: {e}"))?;
+    if status != GattCommunicationStatus::Success {
+        return Err(format!("status {status:?}"));
     }
-    let buf = result.Value().ok()?;
-    let reader = DataReader::FromBuffer(&buf).ok()?;
+    let buf = result.Value().map_err(|e| format!("value: {e}"))?;
+    let reader = DataReader::FromBuffer(&buf).map_err(|e| format!("reader: {e}"))?;
     let len = reader.UnconsumedBufferLength().unwrap_or(0);
     if len == 0 {
-        return None;
+        return Err("empty value".into());
     }
     let mut data = [0u8; 1];
-    reader.ReadBytes(&mut data).ok()?;
-    Some(data[0].min(100))
+    reader
+        .ReadBytes(&mut data)
+        .map_err(|e| format!("read bytes: {e}"))?;
+    battery_level_byte(data[0]).ok_or_else(|| "unknown (0xFF)".to_string())
 }
 
 /// Windows HID 关闭时的可选 GATT HID fallback（默认不调用）
