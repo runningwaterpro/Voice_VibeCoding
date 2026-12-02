@@ -106,8 +106,9 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
     use windows::Devices::Enumeration::DeviceInformation;
 
     // 仅枚举已配对的 BLE 设备（AEP 协议选择器 + IsPaired）
+    // BLE 协议 ID：{bb7bb05e-5972-42b5-94fc-76eaa7084d49}（微软文档确认值）
     let selector = HSTRING::from(
-        "System.Devices.Aep.ProtocolId:={bb7bb05e-5972-42b5-94a5-3cc8dab9c8a7} AND System.Devices.Aep.IsPaired:=True",
+        "System.Devices.Aep.ProtocolId:={bb7bb05e-5972-42b5-94fc-76eaa7084d49} AND System.Devices.Aep.IsPaired:=True",
     );
     let collection = DeviceInformation::FindAllAsyncAqsFilter(&selector)
         .map_err(|e| format!("FindAllAsyncAqsFilter 失败: {e}"))?
