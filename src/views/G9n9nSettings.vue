@@ -1,22 +1,84 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 import { useRouter } from "vue-router";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useBridgeStore } from "../stores/bridge";
+import { useConfigStore } from "../stores/config";
 import RemoteSchematic from "../components/RemoteSchematic.vue";
+import KeyMappingStage from "../components/KeyMappingStage.vue";
 import { G9N9N_LAYOUT } from "../components/g9n9nLayout";
-import type { BridgeType } from "../types";
+import type { BridgeType, DeviceConfig } from "../types";
 
 const router = useRouter();
 const bridge = useBridgeStore();
+const configStore = useConfigStore();
 const type: BridgeType = "g9n9n";
 
 const device = computed(() => bridge.devices[type]);
+const config = computed(() => configStore.configs[type]);
+const configLoadState = computed(() => configStore.loadStates[type]);
+
+// G9N9N 按键分组（数据驱动传给 KeyMappingStage，与小米清单同结构）
+const LEFT_KEYS = [
+  "power",
+  "up",
+  "left",
+  "ok",
+  "back",
+  "home",
+  "menu",
+  "mute",
+];
+const RIGHT_KEYS = [
+  "mic",
+  "play_pause",
+  "right",
+  "down",
+  "volume_up",
+  "volume_down",
+  "youtube",
+  "netflix",
+  "custom",
+  "input",
+];
+
 const selectedId = ref<string | null>(null);
 const hoverId = ref<string | null>(null);
 
+// 实体键脉冲：T3 复用小米发射管道（xiaomi-key 事件），与小米页同款同步高亮
+const pressPulse = ref<{ id: string; seq: number; phase: "down" | "up" } | null>(null);
+let pressSeq = 0;
+let unlistenKey: UnlistenFn | null = null;
+
 onMounted(() => {
   void bridge.refreshStatus(type);
+  void configStore.loadConfig(type);
+  listen<{ buttonId?: string; phase?: string }>("xiaomi-key", (event) => {
+    const id = event.payload.buttonId;
+    if (!id) return;
+    pressPulse.value = {
+      id,
+      seq: ++pressSeq,
+      phase: event.payload.phase === "up" ? "up" : "down",
+    };
+  })
+    .then((fn) => {
+      unlistenKey = fn;
+    })
+    .catch((e) => console.warn("listen xiaomi-key failed:", e));
 });
+
+onUnmounted(() => {
+  unlistenKey?.();
+});
+
+async function saveG9n9nConfig(cfg: DeviceConfig): Promise<boolean> {
+  return configStore.saveConfig(type, cfg);
+}
+
+function retryLoadConfig() {
+  void configStore.loadConfig(type);
+}
 
 function onSchematicSelect(id: string) {
   selectedId.value = selectedId.value === id ? null : id;
@@ -77,6 +139,31 @@ function toggleConnection() {
           />
         </div>
         <p class="schematic-hint">示意按 G9N9N 实物比例排布，点击按键可高亮。</p>
+      </section>
+
+      <section v-if="configLoadState === 'loading'" class="card">
+        <p class="mapping-placeholder-text">正在加载按键映射…</p>
+      </section>
+
+      <section v-else-if="configLoadState === 'error'" class="card">
+        <p class="mapping-error-text">
+          配置未能加载，按键映射区域无法显示。
+          <span v-if="configStore.loadErrors[type]">（{{ configStore.loadErrors[type] }}）</span>
+        </p>
+        <button class="btn btn-secondary" type="button" @click="retryLoadConfig">
+          重试加载
+        </button>
+      </section>
+
+      <section v-else-if="config" class="card">
+        <h3 class="card-title">按键映射</h3>
+        <KeyMappingStage
+          :config="config"
+          :persist-config="saveG9n9nConfig"
+          :press-pulse="pressPulse"
+          :left-ids="LEFT_KEYS"
+          :right-ids="RIGHT_KEYS"
+        />
       </section>
     </div>
   </div>
@@ -151,6 +238,16 @@ function toggleConnection() {
   font-size: 12px;
   color: var(--text-secondary);
   text-align: center;
+}
+.mapping-placeholder-text,
+.mapping-error-text {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.mapping-error-text {
+  color: var(--danger);
+  margin-bottom: 10px;
 }
 .btn {
   height: 32px;

@@ -20,9 +20,12 @@ const props = defineProps<{
   persistConfig: (config: DeviceConfig) => Promise<boolean>;
   /** 实体键：与遥控同步——按下亮、按住保持、抬起灭 */
   pressPulse?: { id: string; seq: number; phase: "down" | "up" } | null;
+  /** 按键分组（数据驱动）：默认小米清单，G9N9N 等新设备传自己的分组 */
+  leftIds?: string[];
+  rightIds?: string[];
 }>();
 
-const LEFT_IDS = [
+const DEFAULT_LEFT_IDS = [
   "power",
   "up",
   "left",
@@ -31,7 +34,7 @@ const LEFT_IDS = [
   "home",
   "menu",
 ] as const;
-const RIGHT_IDS = [
+const DEFAULT_RIGHT_IDS = [
   "mic",
   "right",
   "down",
@@ -39,6 +42,9 @@ const RIGHT_IDS = [
   "volume_down",
   "tv",
 ] as const;
+
+const leftIds = props.leftIds ?? (DEFAULT_LEFT_IDS as readonly string[]);
+const rightIds = props.rightIds ?? (DEFAULT_RIGHT_IDS as readonly string[]);
 
 const DEFAULT_LABELS: Record<string, string> = {
   power: "电源",
@@ -54,6 +60,12 @@ const DEFAULT_LABELS: Record<string, string> = {
   volume_down: "音量-",
   menu: "菜单",
   tv: "TV",
+  play_pause: "播放/暂停",
+  mute: "静音",
+  youtube: "YouTube",
+  netflix: "Netflix",
+  custom: "自定义",
+  input: "输入源",
 };
 
 const selectedId = ref<string | null>(null);
@@ -66,7 +78,7 @@ const liveLabels = ref<string[]>([]);
 const manualEditor = ref<{ buttonId: string; initialKeys: number[] } | null>(null);
 
 function isLeftButton(id: string): boolean {
-  return (LEFT_IDS as readonly string[]).includes(id);
+  return leftIds.includes(id);
 }
 
 function openManualShortcutEditor() {
@@ -224,7 +236,7 @@ type RightCard = {
 };
 
 const leftButtons = computed(() =>
-  LEFT_IDS.map((id) => ({
+  leftIds.map((id) => ({
     id,
     label: labelOf(id),
     action: actionOf(id),
@@ -234,7 +246,7 @@ const leftButtons = computed(() =>
 
 /** 右列：语音后插入空槽（对齐 V4.2，保持左右等距） */
 const rightButtons = computed<RightCard[]>(() => {
-  const cards: RightCard[] = RIGHT_IDS.map((id) => ({
+  const cards: RightCard[] = rightIds.map((id) => ({
     id,
     label: labelOf(id),
     action: actionOf(id),
@@ -322,7 +334,7 @@ function updateLine() {
     return;
   }
 
-  const side = (LEFT_IDS as readonly string[]).includes(id) ? "left" : "right";
+  const side = leftIds.includes(id) ? "left" : "right";
   const keyPt = keyEdgeToward(key, stageBox, side);
   const cardPt = edgeToward(card, stageBox, side);
 
