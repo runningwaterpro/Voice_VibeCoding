@@ -622,10 +622,8 @@ fn subscribe_battery(_app: Option<AppHandle>, _device: &(), _tokens: &mut Vec<()
 #[cfg(target_os = "windows")]
 fn load_gatt_services(
     device: &windows::Devices::Bluetooth::BluetoothLEDevice,
-) -> Result<
-    windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceServicesResult,
-    String,
-> {
+) -> Result<windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceServicesResult, String>
+{
     use windows::Devices::Bluetooth::BluetoothCacheMode;
     use windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus;
 

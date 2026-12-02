@@ -151,12 +151,16 @@ fn stop_other_bridge(app: &AppHandle, active: BridgeType) {
     use tauri::Manager;
     match active {
         BridgeType::Xiaomi => {
-            if let Some(r) = app.try_state::<std::sync::Arc<crate::bridges::g9n9n::connect::G9N9NRuntime>>() {
+            if let Some(r) =
+                app.try_state::<std::sync::Arc<crate::bridges::g9n9n::connect::G9N9NRuntime>>()
+            {
                 r.request_stop();
             }
         }
         BridgeType::G9N9N => {
-            if let Some(r) = app.try_state::<std::sync::Arc<crate::bridges::xiaomi::connect::XiaomiRuntime>>() {
+            if let Some(r) =
+                app.try_state::<std::sync::Arc<crate::bridges::xiaomi::connect::XiaomiRuntime>>()
+            {
                 r.request_stop();
             }
         }
