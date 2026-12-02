@@ -136,12 +136,31 @@ pub async fn select_device(
     settings.active_device = Some(crate::bridges::format_device_selection(bt, &address));
     config_manager.save_global_settings(&settings)?;
     state.update_status(bt, BridgeStatus::Connecting);
+    // 资源纪律：仅活跃设备订阅——手动切换时停掉另一桥接的运行时。
+    stop_other_bridge(&app, bt);
     log::info!("device manual selection: {bt}:{address}");
     Ok(DeviceCandidate {
         bridge_type: bt,
         name: String::new(),
         address,
     })
+}
+
+/// 停止非活跃桥接的运行时（仅活跃设备订阅的资源纪律）。
+fn stop_other_bridge(app: &AppHandle, active: BridgeType) {
+    use tauri::Manager;
+    match active {
+        BridgeType::Xiaomi => {
+            if let Some(r) = app.try_state::<std::sync::Arc<crate::bridges::g9n9n::connect::G9N9NRuntime>>() {
+                r.request_stop();
+            }
+        }
+        BridgeType::G9N9N => {
+            if let Some(r) = app.try_state::<std::sync::Arc<crate::bridges::xiaomi::connect::XiaomiRuntime>>() {
+                r.request_stop();
+            }
+        }
+    }
 }
 
 /// 启动桥接连接

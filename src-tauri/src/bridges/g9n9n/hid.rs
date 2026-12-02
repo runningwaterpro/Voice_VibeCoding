@@ -31,9 +31,8 @@ static APP: Mutex<Option<AppHandle>> = Mutex::new(None);
 
 /// 在 app setup 时绑定，供 notify 回调线程发射 xiaomi-key 事件。
 pub fn bind_app(app: AppHandle) {
-    if let Ok(mut g) = APP.lock() {
-        *g = Some(app);
-    }
+    let mut g = APP.lock();
+    *g = Some(app);
 }
 
 pub(crate) fn bound_app() -> Option<AppHandle> {

@@ -24,7 +24,12 @@ let hostPoll: PollTask | null = null;
 
 const xiaomiStatusText = computed(() => bridge.statusLabel(bridge.devices.xiaomi.status));
 
-const batteryRaw = computed(() => bridge.devices.xiaomi.battery_level);
+// 电量芯片跟随活跃设备：小米连接时显示小米电量，否则显示 G9N9N 电量。
+const batteryRaw = computed(() =>
+  bridge.devices.xiaomi.status === "Connected"
+    ? bridge.devices.xiaomi.battery_level
+    : bridge.devices.g9n9n.battery_level,
+);
 const batteryText = computed(() =>
   batteryRaw.value == null ? "—" : `${Math.round(batteryRaw.value)}%`,
 );

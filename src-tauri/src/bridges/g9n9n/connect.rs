@@ -2,12 +2,13 @@
 //!
 //! T1 建连接/断开/重试骨架；T3 在 monitor 会话里订阅 HID over GATT
 //! 服务 0x1812 notify，按键报文经 hid 模块复用小米发射管道；语音留给 T4。
-//! 小米链路零改动，本模块独立。
+//! 小米链路零改动（本模块复用其纯函数与发射管道，不改其行为）。
 
 use crate::bridges::g9n9n::{is_g9n9n_candidate, G9N9NSignal};
 use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use tauri::AppHandle;
 
 /// 运行时停止标志（点击「断开」时置位）
 #[derive(Default)]
@@ -15,7 +16,7 @@ pub struct G9N9NRuntime {
     stop: AtomicBool,
     running: AtomicBool,
     /// 串行化 start/stop 迁移；重复 start 幂等。
-    lifecycle: Mutex<()>,
+    pub(crate) lifecycle: Mutex<()>,
 }
 
 impl G9N9NRuntime {
@@ -195,8 +196,8 @@ fn windows_discover_and_connect(
     }
 
     let candidate = if let Some(addr) = configured_address.filter(|s| !s.trim().is_empty()) {
-        let address = crate::bridges::xiaomi::connect::normalize_bluetooth_address(addr).ok()?;
-        let address_u64 = crate::bridges::xiaomi::connect::address_to_u64(&address).ok()?;
+        let address = crate::bridges::xiaomi::connect::normalize_bluetooth_address(addr)?;
+        let address_u64 = crate::bridges::xiaomi::connect::address_to_u64(&address)?;
         candidates
             .iter()
             .find(|c| c.address == address)
@@ -448,23 +449,8 @@ fn subscribe_battery(
     const BATTERY_SERVICE: u128 = 0x0000180f_0000_1000_8000_00805f9b34fb;
     const BATTERY_LEVEL: u128 = 0x00002a19_0000_1000_8000_00805f9b34fb;
 
-    let services_result = device
-        .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached)
-        .map(|e| format!("BATTERY GetGattServices: {e}"))
-        .and_then(|r| {
-            r.get()
-                .map_err(|e| format!("BATTERY GetGattServices get: {e}"))
-        });
-    let services_result = match services_result {
-        Ok(r) if r.Status().ok() == Some(GattCommunicationStatus::Success) => Ok(r),
-        _ => device
-            .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Cached)
-            .map(|e| format!("BATTERY GetGattServices(cached): {e}"))
-            .and_then(|r| {
-                r.get()
-                    .map_err(|e| format!("BATTERY GetGattServices(cached) get: {e}"))
-            }),
-    };
+    // Uncached 失败回退 Cached（与小米 input_session 同款 GATT 发现写法）
+    let services_result = load_gatt_services(device);
     let Ok(services_result) = services_result else {
         log::warn!("G9N9N BATTERY 服务发现失败");
         return;
@@ -630,3 +616,32 @@ fn subscribe_battery(
 
 #[cfg(not(target_os = "windows"))]
 fn subscribe_battery(_app: Option<AppHandle>, _device: &(), _tokens: &mut Vec<()>) {}
+
+/// GATT 服务发现（Uncached 失败回退 Cached），返回首个成功结果。
+/// 与小米 input_session 的 GetGattServicesWithCacheModeAsync 用法同款。
+#[cfg(target_os = "windows")]
+fn load_gatt_services(
+    device: &windows::Devices::Bluetooth::BluetoothLEDevice,
+) -> Result<
+    windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceServicesResult,
+    String,
+> {
+    use windows::Devices::Bluetooth::BluetoothCacheMode;
+    use windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus;
+
+    let op = device
+        .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached)
+        .map_err(|e| format!("BATTERY GetGattServices: {e}"))?;
+    let result = op
+        .get()
+        .map_err(|e| format!("BATTERY GetGattServices get: {e}"))?;
+    if result.Status().ok() == Some(GattCommunicationStatus::Success) {
+        return Ok(result);
+    }
+
+    let op = device
+        .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Cached)
+        .map_err(|e| format!("BATTERY GetGattServices(cached): {e}"))?;
+    op.get()
+        .map_err(|e| format!("BATTERY GetGattServices(cached) get: {e}"))
+}
