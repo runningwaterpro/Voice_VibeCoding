@@ -2,7 +2,7 @@
 
 ### Issue tracker
 
-Issues and specs are tracked in GitHub Issues for `runningwaterpro/Voice_VibeCoding` via the `gh` CLI. Because this clone has a local `origin`, use the `gh` remote or the explicit `--repo` flag. See `docs/agents/issue-tracker.md`.
+Issues and specs are tracked in Gitee Issues for runningwaterpro/Voice_VibeCoding (https://gitee.com/runningwaterpro/Voice_VibeCoding) via the Gitee Open API v5 with curl and the GITEE_TOKEN env var. GitHub (gh remote) is temporarily inactive. See docs/agents/issue-tracker.md.
 
 ### Triage labels
 

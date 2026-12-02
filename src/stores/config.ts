@@ -8,14 +8,17 @@ type ConfigLoadState = "pending" | "loading" | "ready" | "error";
 export const useConfigStore = defineStore("config", () => {
   const configs = ref<Record<BridgeType, DeviceConfig | null>>({
     xiaomi: null,
+    g9n9n: null,
   });
 
   const loadStates = ref<Record<BridgeType, ConfigLoadState>>({
     xiaomi: "pending",
+    g9n9n: "pending",
   });
 
   const loadErrors = ref<Record<BridgeType, string | null>>({
     xiaomi: null,
+    g9n9n: null,
   });
 
   const saving = ref(false);

@@ -13,10 +13,19 @@ export const useBridgeStore = defineStore("bridge", () => {
       battery_level: null,
       battery_observed_at: null,
     },
+    g9n9n: {
+      bridge_type: "g9n9n",
+      status: "Disconnected",
+      device_name: null,
+      device_address: null,
+      battery_level: null,
+      battery_observed_at: null,
+    },
   });
 
   const loading = ref<Record<BridgeType, boolean>>({
     xiaomi: false,
+    g9n9n: false,
   });
 
   async function refreshStatus(type: BridgeType) {
@@ -32,7 +41,7 @@ export const useBridgeStore = defineStore("bridge", () => {
   }
 
   async function refreshAll() {
-    await refreshStatus("xiaomi");
+    await Promise.all([refreshStatus("xiaomi"), refreshStatus("g9n9n")]);
   }
 
   async function startBridge(type: BridgeType) {

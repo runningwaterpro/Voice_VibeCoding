@@ -24,6 +24,11 @@ fn cleanup_on_exit(app: &tauri::AppHandle) {
     {
         runtime.request_stop();
     }
+    if let Some(runtime) =
+        app.try_state::<std::sync::Arc<bridges::g9n9n::connect::G9N9NRuntime>>()
+    {
+        runtime.request_stop();
+    }
     bridges::xiaomi::winuhid_env::cancel_runtime_reprobe();
     bridges::xiaomi::key_mapping::release_voice_resources();
     bridges::xiaomi::hid_report_tap::stop_and_join();
@@ -92,6 +97,11 @@ pub fn run() {
             // Xiaomi 连接运行时（停止信号）
             app.manage(std::sync::Arc::new(
                 bridges::xiaomi::connect::XiaomiRuntime::new(),
+            ));
+
+            // G9N9N 连接运行时（停止信号；骨架，按键/语音由 T3/T4 接入）
+            app.manage(std::sync::Arc::new(
+                bridges::g9n9n::connect::G9N9NRuntime::new(),
             ));
 
             // 快捷键录制会话
@@ -242,6 +252,8 @@ pub fn run() {
             ipc::commands::get_device_status,
             ipc::commands::start_bridge,
             ipc::commands::stop_bridge,
+            ipc::commands::enumerate_devices,
+            ipc::commands::select_device,
             ipc::commands::get_config,
             ipc::commands::save_config,
             ipc::commands::get_key_mappings,

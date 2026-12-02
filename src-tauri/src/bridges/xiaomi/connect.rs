@@ -349,7 +349,7 @@ fn xiaomi_candidate_from_interface(name: &str, interface_id: &str) -> Option<Xia
 }
 
 /// 对齐 Python: `[_-]([0-9a-f]{12})(?:[#\\]|$)`
-fn regex_lite_find_mac(folded_id: &str) -> Option<String> {
+pub(crate) fn regex_lite_find_mac(folded_id: &str) -> Option<String> {
     let bytes = folded_id.as_bytes();
     let mut i = 0;
     while i + 13 <= bytes.len() {
@@ -413,6 +413,18 @@ pub fn discover_and_connect(configured_address: Option<&str>) -> Result<XiaomiCo
     {
         let _ = configured_address;
         Err("小米遥控器连接仅支持 Windows".into())
+    }
+}
+
+/// 枚举已配对的小米候选设备（供设备选择 IPC 使用；非 Windows 返回空表）
+pub fn discover_xiaomi_candidates() -> Vec<XiaomiCandidate> {
+    #[cfg(target_os = "windows")]
+    {
+        windows_discover_candidates().unwrap_or_default()
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Vec::new()
     }
 }
 

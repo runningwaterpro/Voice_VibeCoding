@@ -151,6 +151,9 @@ pub struct GlobalSettings {
     /// 用户忽略的更新版本（直到更高版本再提示）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ignored_update_version: Option<String>,
+    /// 手动选择的活跃设备：`"{bridge_type}:{address}"`；None = 未手动选过
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_device: Option<String>,
 }
 
 impl Default for GlobalSettings {
@@ -161,6 +164,7 @@ impl Default for GlobalSettings {
             minimize_to_tray: true,
             start_minimized_to_tray: false,
             ignored_update_version: None,
+            active_device: None,
         }
     }
 }
@@ -223,8 +227,10 @@ impl ConfigManager {
 
         match serde_json::from_str::<DeviceConfig>(&content) {
             Ok(mut config) => {
-                if device == "xiaomi" {
-                    Self::merge_xiaomi_defaults(&mut config);
+                match device {
+                    "xiaomi" => Self::merge_xiaomi_defaults(&mut config),
+                    "g9n9n" => Self::merge_g9n9n_defaults(&mut config),
+                    _ => {}
                 }
                 Ok(config)
             }
@@ -278,6 +284,26 @@ impl ConfigManager {
         // RC003 product is hold-only.
         config.trigger_mode = TriggerMode::Hold;
         config.voice_release_behavior = VoiceReleaseBehavior::None;
+    }
+
+    /// G9N9N：补齐缺失的基础键绑定/别名，不覆盖用户已有项。
+    /// youtube/netflix/input 三键保持未设置（默认 None）。
+    fn merge_g9n9n_defaults(config: &mut DeviceConfig) {
+        let defaults = Self::default_config_for("g9n9n");
+        for (k, v) in defaults.button_aliases {
+            config.button_aliases.entry(k).or_insert(v);
+        }
+        for (k, v) in defaults.button_bindings {
+            config.button_bindings.entry(k).or_insert(v);
+        }
+        if config
+            .voice_hotkey
+            .as_ref()
+            .map(|v| v.is_empty())
+            .unwrap_or(true)
+        {
+            config.voice_hotkey = defaults.voice_hotkey;
+        }
     }
 
     /// 保存设备配置（写临时文件 → sync → rename；并更新缓存）
@@ -366,6 +392,13 @@ impl ConfigManager {
                 hid_report_tap_enabled: true,
                 ..DeviceConfig::new()
             },
+            "g9n9n" => DeviceConfig {
+                button_aliases: Self::g9n9n_button_aliases(),
+                button_bindings: Self::g9n9n_default_bindings(),
+                // 语音键行为由 T3 按 G9N9N 实际按键补齐；先沿用小米默认
+                voice_hotkey: Some(vec!["leftctrl".into(), "leftwin".into()]),
+                ..DeviceConfig::new()
+            },
             _ => DeviceConfig::new(),
         }
     }
@@ -402,12 +435,32 @@ impl ConfigManager {
         // - home → 空格：Win+D 会最小化所有窗口，媒体/翻页场景下空格更安全
         // - tv → PrtSc：Alt+Esc 切窗易误触，PrtSc 截图更实用
         // - mic/voice → Ctrl+左Win：微信输入法「启动语音输入」快捷键
-        let mut m = HashMap::new();
-        m.insert("power".into(), KeyAction::SingleKey(0x1B)); // Esc
+        let mut m = Self::base_default_bindings();
         m.insert(
             "mic".into(),
             KeyAction::ComboKey(vec![0xA2, 0x5B]), // Left Ctrl + Left Win（微信语音）
         );
+        m.insert(
+            "voice".into(),
+            KeyAction::ComboKey(vec![0xA2, 0x5B]), // 与 mic 一致
+        );
+        m
+    }
+
+    /// G9N9N 默认绑定 = 小米基础键默认值；youtube/netflix/input 三键未设置（None）。
+    /// 由 T3 按 G9N9N 实际按键补齐差异。
+    fn g9n9n_default_bindings() -> HashMap<String, KeyAction> {
+        Self::base_default_bindings()
+    }
+
+    /// 小米/G9N9N 共用的基础键默认值
+    fn base_default_bindings() -> HashMap<String, KeyAction> {
+        // v1.3.14 起对齐用户实测调优后的推荐映射（仅首次安装生成，已有用户文件不覆盖）：
+        // - menu → Shift+F10：即「鼠标右键」的键盘等价快捷键，通用性最好
+        // - home → 空格：Win+D 会最小化所有窗口，媒体/翻页场景下空格更安全
+        // - tv → PrtSc：Alt+Esc 切窗易误触，PrtSc 截图更实用
+        let mut m = HashMap::new();
+        m.insert("power".into(), KeyAction::SingleKey(0x1B)); // Esc
         m.insert("up".into(), KeyAction::SingleKey(0x26));
         m.insert("down".into(), KeyAction::SingleKey(0x28));
         m.insert("left".into(), KeyAction::SingleKey(0x25));
@@ -428,11 +481,16 @@ impl ConfigManager {
         m.insert("dpad_down".into(), KeyAction::SingleKey(0x28));
         m.insert("dpad_left".into(), KeyAction::SingleKey(0x25));
         m.insert("dpad_right".into(), KeyAction::SingleKey(0x27));
-        m.insert(
-            "voice".into(),
-            KeyAction::ComboKey(vec![0xA2, 0x5B]), // 与 mic 一致
-        );
         m.insert("mute".into(), KeyAction::SingleKey(0xAD));
+        m
+    }
+
+    /// G9N9N 按键别名 = 小米基础别名 + youtube/netflix/input
+    fn g9n9n_button_aliases() -> HashMap<String, String> {
+        let mut m = Self::xiaomi_button_aliases();
+        m.insert("youtube".into(), "YouTube".into());
+        m.insert("netflix".into(), "Netflix".into());
+        m.insert("input".into(), "输入源".into());
         m
     }
 }
@@ -528,6 +586,75 @@ mod tests {
             "缺失的 back 由 merge 补齐为默认 Backspace"
         );
         assert_eq!(config.trigger_mode, TriggerMode::Hold);
+    }
+
+    #[test]
+    fn test_default_g9n9n_config() {
+        let config = ConfigManager::default_config_for("g9n9n");
+        // 基础键参照小米基础键默认值
+        assert_eq!(
+            config.button_bindings.get("power"),
+            ConfigManager::default_config_for("xiaomi").button_bindings.get("power")
+        );
+        assert_eq!(
+            config.button_bindings.get("menu"),
+            ConfigManager::default_config_for("xiaomi").button_bindings.get("menu")
+        );
+        assert_eq!(
+            config.button_bindings.get("tv"),
+            ConfigManager::default_config_for("xiaomi").button_bindings.get("tv")
+        );
+        // youtube/netflix/input 三键默认未设置（None）
+        assert!(!config.button_bindings.contains_key("youtube"));
+        assert!(!config.button_bindings.contains_key("netflix"));
+        assert!(!config.button_bindings.contains_key("input"));
+        // 别名齐全
+        assert_eq!(config.button_aliases.get("youtube"), Some(&"YouTube".to_string()));
+        assert_eq!(config.button_aliases.get("netflix"), Some(&"Netflix".to_string()));
+        assert_eq!(config.button_aliases.get("input"), Some(&"输入源".to_string()));
+    }
+
+    #[test]
+    fn test_merge_g9n9n_defaults_never_overrides_user_bindings() {
+        let user_json = r#"{
+            "button_aliases": {"power": "电源"},
+            "button_bindings": {
+                "power": {"type": "SingleKey", "value": 27},
+                "menu": {"type": "SingleKey", "value": 91}
+            },
+            "voice_hotkey": []
+        }"#;
+        let mut config: DeviceConfig = serde_json::from_str(user_json).unwrap();
+        ConfigManager::merge_g9n9n_defaults(&mut config);
+
+        assert_eq!(
+            config.button_bindings.get("menu"),
+            Some(&KeyAction::SingleKey(0x5B)),
+            "用户的 menu 必须保留"
+        );
+        assert_eq!(
+            config.button_bindings.get("back"),
+            Some(&KeyAction::SingleKey(0x08)),
+            "缺失的 back 由 merge 补齐"
+        );
+        assert!(!config.button_bindings.contains_key("youtube"), "三键保持未设置");
+        // 空 voice_hotkey 用默认补齐
+        assert_eq!(config.voice_hotkey, Some(vec!["leftctrl".to_string(), "leftwin".to_string()]));
+    }
+
+    #[test]
+    fn test_device_defaults_are_independent() {
+        // g9n9n.json 与 xiaomi.json 互不干扰：两份默认配置不共享可变状态
+        let mut xiaomi = ConfigManager::default_config_for("xiaomi");
+        let mut g9n9n = ConfigManager::default_config_for("g9n9n");
+        xiaomi.button_bindings.insert("youtube".into(), KeyAction::SingleKey(0x59));
+        assert!(!g9n9n.button_bindings.contains_key("youtube"), "改小米不能影响 G9N9N");
+        g9n9n.button_bindings.insert("mic".into(), KeyAction::None);
+        assert_eq!(
+            xiaomi.button_bindings.get("mic"),
+            Some(&KeyAction::ComboKey(vec![0xA2, 0x5B])),
+            "改 G9N9N 不能影响小米"
+        );
     }
 
     #[test]

@@ -1,6 +1,6 @@
 // 前端类型定义
 
-export type BridgeType = "xiaomi";
+export type BridgeType = "xiaomi" | "g9n9n";
 
 export type BridgeStatus =
   | "Disconnected"
@@ -18,6 +18,20 @@ export interface DeviceInfo {
   battery_level: number | null;
   /** 最后一次读到电量的本机时间（epoch ms）；null = 从未读到 */
   battery_observed_at: number | null;
+}
+
+/** 设备枚举候选 */
+export interface DeviceCandidate {
+  bridge_type: BridgeType;
+  name: string;
+  address: string;
+}
+
+/** 一次设备扫描结果：候选列表 + 活跃设备 */
+export interface DeviceScanResult {
+  candidates: DeviceCandidate[];
+  /** 恰好一个候选时自动选中；手动选择优先；否则 null（等用户选） */
+  active: DeviceCandidate | null;
 }
 
 export interface KeyAction {
@@ -57,6 +71,8 @@ export interface GlobalSettings {
   minimize_to_tray: boolean;
   start_minimized_to_tray?: boolean;
   ignored_update_version?: string | null;
+  /** 手动选择的活跃设备：`"{bridge_type}:{address}"`；null = 未手动选过 */
+  active_device?: string | null;
 }
 
 export interface AppUpdateInfo {

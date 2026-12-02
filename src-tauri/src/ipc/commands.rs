@@ -2,7 +2,7 @@
 
 use crate::bridges::xiaomi::connect::{self, XiaomiRuntime};
 use crate::bridges::xiaomi::voice_session::{snapshot_from_readiness, VoiceSnapshot};
-use crate::bridges::{BridgeState, BridgeStatus, BridgeType, DeviceInfo};
+use crate::bridges::{BridgeState, BridgeStatus, BridgeType, DeviceCandidate, DeviceInfo};
 use crate::config::manager::{ConfigManager, DeviceConfig, GlobalSettings, KeyAction};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -65,6 +65,85 @@ pub async fn get_device_status(
     Ok(state.get_info(bt))
 }
 
+/// 一次设备扫描的结果：候选列表 + 解析出的活跃设备
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceScanResult {
+    pub candidates: Vec<DeviceCandidate>,
+    /// 恰好一个候选时自动选中；手动选择优先且不被扫描覆盖；否则 None
+    pub active: Option<DeviceCandidate>,
+}
+
+/// 枚举已配对候选设备（小米 + G9N9N），并解析当前活跃设备
+#[tauri::command]
+pub async fn enumerate_devices(app: AppHandle) -> Result<DeviceScanResult, String> {
+    let app_for_job = app.clone();
+    tokio::task::spawn_blocking(move || {
+        let config_manager = app_for_job.state::<ConfigManager>();
+        enumerate_devices_now(config_manager.inner())
+    })
+    .await
+    .map_err(|e| format!("enumerate task: {e}"))?
+}
+
+pub fn enumerate_devices_now(config_manager: &ConfigManager) -> Result<DeviceScanResult, String> {
+    let xiaomi = crate::bridges::xiaomi::connect::discover_xiaomi_candidates();
+    let g9n9n = crate::bridges::g9n9n::connect::discover_g9n9n_candidates();
+    let candidates: Vec<DeviceCandidate> = xiaomi
+        .iter()
+        .map(|c| DeviceCandidate {
+            bridge_type: BridgeType::Xiaomi,
+            name: c.name.clone(),
+            address: c.address.clone(),
+        })
+        .chain(g9n9n.iter().map(|c| DeviceCandidate {
+            bridge_type: BridgeType::G9N9N,
+            name: c.name.clone(),
+            address: c.address.clone(),
+        }))
+        .collect();
+
+    let manual = config_manager
+        .get_global_settings()
+        .ok()
+        .and_then(|s| s.active_device);
+    let active = crate::bridges::resolve_active_device(&candidates, manual.as_deref());
+    if candidates.len() > 1 || active.is_some() {
+        log::info!(
+            "device scan: {} candidate(s), active={}",
+            candidates.len(),
+            active
+                .as_ref()
+                .map(|a| format!("{}:{}", a.bridge_type, a.address))
+                .unwrap_or_default()
+        );
+    }
+    Ok(DeviceScanResult { candidates, active })
+}
+
+/// 手动选择活跃设备并持久化（settings.json.active_device，下次扫描不覆盖）
+#[tauri::command]
+pub async fn select_device(
+    bridge_type: String,
+    address: String,
+    app: AppHandle,
+    state: State<'_, BridgeState>,
+    config_manager: State<'_, ConfigManager>,
+) -> Result<DeviceCandidate, String> {
+    let bt = parse_bridge_type(&bridge_type)?;
+    let address = crate::bridges::xiaomi::connect::normalize_bluetooth_address(&address)?;
+    let mut settings = config_manager.get_global_settings()?;
+    settings.active_device = Some(crate::bridges::format_device_selection(bt, &address));
+    config_manager.save_global_settings(&settings)?;
+    state.update_status(bt, BridgeStatus::Connecting);
+    log::info!("device manual selection: {bt}:{address}");
+    Ok(DeviceCandidate {
+        bridge_type: bt,
+        name: String::new(),
+        address,
+    })
+}
+
 /// 启动桥接连接
 #[tauri::command]
 pub async fn start_bridge(
@@ -75,7 +154,10 @@ pub async fn start_bridge(
 ) -> Result<(), String> {
     let bt = parse_bridge_type(&bridge_type)?;
     state.update_status(bt, BridgeStatus::Connecting);
-    start_xiaomi_bridge(app, &state, &config_manager).await
+    match bt {
+        BridgeType::Xiaomi => start_xiaomi_bridge(app, &state, &config_manager).await,
+        BridgeType::G9N9N => start_g9n9n_bridge(app, &state, &config_manager).await,
+    }
 }
 
 async fn start_xiaomi_bridge(
@@ -109,6 +191,112 @@ async fn start_xiaomi_bridge(
 
     let _ = state; // 状态由 worker 更新
     Ok(())
+}
+
+/// 启动 G9N9N 桥接（T1 骨架：连接/断开/重试；按键与语音订阅留给 T3/T4）
+async fn start_g9n9n_bridge(
+    app: AppHandle,
+    state: &BridgeState,
+    config_manager: &ConfigManager,
+) -> Result<(), String> {
+    let runtime = app.state::<Arc<crate::bridges::g9n9n::connect::G9N9NRuntime>>();
+    let _lifecycle = runtime.lifecycle.lock();
+    if runtime.is_running() {
+        return Ok(());
+    }
+    runtime.clear_stop();
+    runtime.set_running(true);
+
+    let config = config_manager.get_device_config("g9n9n")?;
+    let retry = std::time::Duration::from_secs_f32(config.retry_delay.max(0.5));
+    let configured = config.bluetooth_address.clone();
+
+    let runtime = Arc::clone(&runtime);
+    let app_handle = app.clone();
+
+    std::thread::Builder::new()
+        .name("g9n9n-worker".into())
+        .spawn(move || {
+            g9n9n_reconnect_loop(app_handle, runtime, configured, retry);
+        })
+        .map_err(|e| format!("启动 G9N9N worker 失败: {e}"))?;
+
+    let _ = state; // 状态由 worker 更新
+    Ok(())
+}
+
+/// G9N9N 重连循环：断线后按 retry_delay 自动重连（骨架，与小米同语义）
+fn g9n9n_reconnect_loop(
+    app: AppHandle,
+    runtime: Arc<crate::bridges::g9n9n::connect::G9N9NRuntime>,
+    mut configured: Option<String>,
+    retry: std::time::Duration,
+) {
+    while !runtime.should_stop() {
+        if let Some(state) = app.try_state::<BridgeState>() {
+            state.update_status(BridgeType::G9N9N, BridgeStatus::Connecting);
+        }
+
+        let addr = configured.clone();
+        let connect_result =
+            crate::bridges::g9n9n::connect::discover_and_connect(addr.as_deref());
+        let connection = match connect_result {
+            Ok(c) => c,
+            Err(e) => {
+                log::warn!("G9N9N connect failed: {e}; retry in {retry:?}");
+                if let Some(state) = app.try_state::<BridgeState>() {
+                    if !runtime.should_stop() {
+                        state.update_status(
+                            BridgeType::G9N9N,
+                            BridgeStatus::Error(format!("{e}（将自动重试）")),
+                        );
+                    }
+                }
+                if crate::bridges::g9n9n::connect::wait_interruptible(&runtime, retry) {
+                    break;
+                }
+                continue;
+            }
+        };
+
+        configured = Some(connection.address.clone());
+        if let Some(mgr) = app.try_state::<ConfigManager>() {
+            if let Ok(mut cfg) = mgr.get_device_config("g9n9n") {
+                cfg.bluetooth_address = Some(connection.address.clone());
+                let _ = mgr.save_device_config("g9n9n", &cfg);
+            }
+        }
+        if let Some(state) = app.try_state::<BridgeState>() {
+            state.update_device_info(
+                BridgeType::G9N9N,
+                Some(connection.name.clone()),
+                Some(connection.address.clone()),
+                None,
+            );
+        }
+        log::info!(
+            "G9N9N bridge ready name={} address={}",
+            connection.name,
+            connection.address
+        );
+
+        let _ =
+            crate::bridges::g9n9n::connect::monitor_connection(&connection, Arc::clone(&runtime));
+
+        if runtime.should_stop() {
+            if let Some(state) = app.try_state::<BridgeState>() {
+                state.update_status(BridgeType::G9N9N, BridgeStatus::Disconnected);
+            }
+            break;
+        }
+        if let Some(state) = app.try_state::<BridgeState>() {
+            state.update_status(BridgeType::G9N9N, BridgeStatus::Connecting);
+        }
+        if crate::bridges::g9n9n::connect::wait_interruptible(&runtime, retry) {
+            break;
+        }
+    }
+    runtime.set_running(false);
 }
 
 /// 供 lib 自动连接复用的公开入口
@@ -277,6 +465,22 @@ pub async fn stop_bridge(
             }
         }
     }
+    if bt == BridgeType::G9N9N {
+        if let Some(runtime) = app.try_state::<Arc<crate::bridges::g9n9n::connect::G9N9NRuntime>>()
+        {
+            let _lifecycle = runtime.lifecycle.lock();
+            runtime.request_stop();
+            for _ in 0..50 {
+                if !runtime.is_running() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            if runtime.is_running() {
+                return Err("G9N9N 桥接尚未退出，请稍后再试".into());
+            }
+        }
+    }
     state.update_status(bt, BridgeStatus::Disconnected);
     Ok(())
 }
@@ -423,6 +627,12 @@ pub async fn save_global_settings(
     if synced.ignored_update_version.is_none() {
         if let Ok(existing) = config_manager.get_global_settings() {
             synced.ignored_update_version = existing.ignored_update_version;
+        }
+    }
+    // 手动选择的活跃设备同理：前端不透传时不能把用户选择清掉
+    if synced.active_device.is_none() {
+        if let Ok(existing) = config_manager.get_global_settings() {
+            synced.active_device = existing.active_device;
         }
     }
     config_manager.save_global_settings(&synced)?;
@@ -1185,13 +1395,15 @@ fn append_host_log(_config_manager: &ConfigManager, message: &str) {
 fn parse_bridge_type(s: &str) -> Result<BridgeType, String> {
     match s.to_lowercase().as_str() {
         "xiaomi" => Ok(BridgeType::Xiaomi),
-        _ => Err(format!("仅支持 RC003（xiaomi），未知设备类型: {}", s)),
+        "g9n9n" => Ok(BridgeType::G9N9N),
+        _ => Err(format!("未知设备类型: {}", s)),
     }
 }
 
 fn bridge_type_to_device(s: &str) -> Result<&str, String> {
     match s.to_lowercase().as_str() {
         "xiaomi" => Ok("xiaomi"),
-        _ => Err(format!("仅支持 RC003（xiaomi），未知设备类型: {}", s)),
+        "g9n9n" => Ok("g9n9n"),
+        _ => Err(format!("未知设备类型: {}", s)),
     }
 }
