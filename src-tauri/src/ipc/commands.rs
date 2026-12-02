@@ -238,8 +238,7 @@ fn g9n9n_reconnect_loop(
         }
 
         let addr = configured.clone();
-        let connect_result =
-            crate::bridges::g9n9n::connect::discover_and_connect(addr.as_deref());
+        let connect_result = crate::bridges::g9n9n::connect::discover_and_connect(addr.as_deref());
         let connection = match connect_result {
             Ok(c) => c,
             Err(e) => {

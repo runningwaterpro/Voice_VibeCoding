@@ -82,8 +82,7 @@ fn parse_two_bytes(payload: &[u8]) -> Option<ButtonEvent> {
     }
     // 索引值空间与 Consumer Usage 低字节（>= 0x21）不相交，首字节落在索引码表
     // 之外即可安全按 Usage 解码。
-    usage_button(u16::from(first) | (u16::from(second) << 8))
-        .map(ButtonEvent::Pressed)
+    usage_button(u16::from(first) | (u16::from(second) << 8)).map(ButtonEvent::Pressed)
 }
 
 /// 3 字节载荷：首字节为 Report ID 头，`0x01`=索引、`0x02`=Usage。
@@ -184,7 +183,10 @@ mod tests {
 
     #[test]
     fn eight_byte_all_zero_is_release() {
-        assert_eq!(parse_button_report(&[0, 0, 0, 0, 0, 0, 0, 0]), Some(ButtonEvent::Released));
+        assert_eq!(
+            parse_button_report(&[0, 0, 0, 0, 0, 0, 0, 0]),
+            Some(ButtonEvent::Released)
+        );
     }
 
     #[test]
@@ -196,7 +198,10 @@ mod tests {
 
     #[test]
     fn one_byte_index_ok() {
-        assert_eq!(parse_button_report(&[0x07]), Some(ButtonEvent::Pressed("ok")));
+        assert_eq!(
+            parse_button_report(&[0x07]),
+            Some(ButtonEvent::Pressed("ok"))
+        );
     }
 
     #[test]
@@ -222,7 +227,10 @@ mod tests {
 
     #[test]
     fn two_byte_all_zero_is_release() {
-        assert_eq!(parse_button_report(&[0x00, 0x00]), Some(ButtonEvent::Released));
+        assert_eq!(
+            parse_button_report(&[0x00, 0x00]),
+            Some(ButtonEvent::Released)
+        );
     }
 
     #[test]

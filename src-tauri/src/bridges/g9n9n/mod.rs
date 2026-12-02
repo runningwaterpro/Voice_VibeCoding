@@ -55,22 +55,33 @@ mod tests {
 
     #[test]
     fn normalize_replaces_separators() {
-        assert_eq!(normalize_broadcast_name("Chromecast_Voice-Remote"), "chromecast voice remote");
+        assert_eq!(
+            normalize_broadcast_name("Chromecast_Voice-Remote"),
+            "chromecast voice remote"
+        );
         assert_eq!(normalize_broadcast_name("  G9N9N  "), "  g9n9n  ");
     }
 
     #[test]
     fn name_match_positive() {
-        assert!(is_g9n9n_candidate(&G9N9NSignal::from_name("Google Chromecast Voice Remote")));
-        assert!(is_g9n9n_candidate(&G9N9NSignal::from_name("CHROMECAST_G9N9N")));
+        assert!(is_g9n9n_candidate(&G9N9NSignal::from_name(
+            "Google Chromecast Voice Remote"
+        )));
+        assert!(is_g9n9n_candidate(&G9N9NSignal::from_name(
+            "CHROMECAST_G9N9N"
+        )));
         assert!(is_g9n9n_candidate(&G9N9NSignal::from_name("g9n9n")));
     }
 
     #[test]
     fn name_match_negative() {
         assert!(!is_g9n9n_candidate(&G9N9NSignal::from_name("MI RC")));
-        assert!(!is_g9n9n_candidate(&G9N9NSignal::from_name("Xiaomi Bluetooth Remote")));
-        assert!(!is_g9n9n_candidate(&G9N9NSignal::from_name("Living Room TV")));
+        assert!(!is_g9n9n_candidate(&G9N9NSignal::from_name(
+            "Xiaomi Bluetooth Remote"
+        )));
+        assert!(!is_g9n9n_candidate(&G9N9NSignal::from_name(
+            "Living Room TV"
+        )));
     }
 
     #[test]

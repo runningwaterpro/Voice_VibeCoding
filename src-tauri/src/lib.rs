@@ -24,8 +24,7 @@ fn cleanup_on_exit(app: &tauri::AppHandle) {
     {
         runtime.request_stop();
     }
-    if let Some(runtime) =
-        app.try_state::<std::sync::Arc<bridges::g9n9n::connect::G9N9NRuntime>>()
+    if let Some(runtime) = app.try_state::<std::sync::Arc<bridges::g9n9n::connect::G9N9NRuntime>>()
     {
         runtime.request_stop();
     }

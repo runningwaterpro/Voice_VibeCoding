@@ -594,24 +594,39 @@ mod tests {
         // 基础键参照小米基础键默认值
         assert_eq!(
             config.button_bindings.get("power"),
-            ConfigManager::default_config_for("xiaomi").button_bindings.get("power")
+            ConfigManager::default_config_for("xiaomi")
+                .button_bindings
+                .get("power")
         );
         assert_eq!(
             config.button_bindings.get("menu"),
-            ConfigManager::default_config_for("xiaomi").button_bindings.get("menu")
+            ConfigManager::default_config_for("xiaomi")
+                .button_bindings
+                .get("menu")
         );
         assert_eq!(
             config.button_bindings.get("tv"),
-            ConfigManager::default_config_for("xiaomi").button_bindings.get("tv")
+            ConfigManager::default_config_for("xiaomi")
+                .button_bindings
+                .get("tv")
         );
         // youtube/netflix/input 三键默认未设置（None）
         assert!(!config.button_bindings.contains_key("youtube"));
         assert!(!config.button_bindings.contains_key("netflix"));
         assert!(!config.button_bindings.contains_key("input"));
         // 别名齐全
-        assert_eq!(config.button_aliases.get("youtube"), Some(&"YouTube".to_string()));
-        assert_eq!(config.button_aliases.get("netflix"), Some(&"Netflix".to_string()));
-        assert_eq!(config.button_aliases.get("input"), Some(&"输入源".to_string()));
+        assert_eq!(
+            config.button_aliases.get("youtube"),
+            Some(&"YouTube".to_string())
+        );
+        assert_eq!(
+            config.button_aliases.get("netflix"),
+            Some(&"Netflix".to_string())
+        );
+        assert_eq!(
+            config.button_aliases.get("input"),
+            Some(&"输入源".to_string())
+        );
     }
 
     #[test]
@@ -637,9 +652,15 @@ mod tests {
             Some(&KeyAction::SingleKey(0x08)),
             "缺失的 back 由 merge 补齐"
         );
-        assert!(!config.button_bindings.contains_key("youtube"), "三键保持未设置");
+        assert!(
+            !config.button_bindings.contains_key("youtube"),
+            "三键保持未设置"
+        );
         // 空 voice_hotkey 用默认补齐
-        assert_eq!(config.voice_hotkey, Some(vec!["leftctrl".to_string(), "leftwin".to_string()]));
+        assert_eq!(
+            config.voice_hotkey,
+            Some(vec!["leftctrl".to_string(), "leftwin".to_string()])
+        );
     }
 
     #[test]
@@ -647,8 +668,13 @@ mod tests {
         // g9n9n.json 与 xiaomi.json 互不干扰：两份默认配置不共享可变状态
         let mut xiaomi = ConfigManager::default_config_for("xiaomi");
         let mut g9n9n = ConfigManager::default_config_for("g9n9n");
-        xiaomi.button_bindings.insert("youtube".into(), KeyAction::SingleKey(0x59));
-        assert!(!g9n9n.button_bindings.contains_key("youtube"), "改小米不能影响 G9N9N");
+        xiaomi
+            .button_bindings
+            .insert("youtube".into(), KeyAction::SingleKey(0x59));
+        assert!(
+            !g9n9n.button_bindings.contains_key("youtube"),
+            "改小米不能影响 G9N9N"
+        );
         g9n9n.button_bindings.insert("mic".into(), KeyAction::None);
         assert_eq!(
             xiaomi.button_bindings.get("mic"),

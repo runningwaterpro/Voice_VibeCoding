@@ -208,9 +208,9 @@ mod imp {
     }
 
     impl AtvvVoiceInner {
-        fn new(tx: Option<
-            windows::Devices::Bluetooth::GenericAttributeProfile::GattCharacteristic,
-        >) -> Self {
+        fn new(
+            tx: Option<windows::Devices::Bluetooth::GenericAttributeProfile::GattCharacteristic>,
+        ) -> Self {
             Self {
                 stop: AtomicBool::new(false),
                 tx,
@@ -284,9 +284,7 @@ mod imp {
             let svc = services
                 .GetAt(i)
                 .map_err(|e| format!("ATVV GetAt({i}): {e}"))?;
-            let uuid = svc
-                .Uuid()
-                .map_err(|e| format!("ATVV Uuid: {e}"))?;
+            let uuid = svc.Uuid().map_err(|e| format!("ATVV Uuid: {e}"))?;
             if uuid == atvv_guid {
                 atvv = Some(svc);
             }
@@ -317,8 +315,7 @@ mod imp {
         {
             chars_result
         } else {
-            atvv
-                .GetCharacteristicsWithCacheModeAsync(BluetoothCacheMode::Cached)
+            atvv.GetCharacteristicsWithCacheModeAsync(BluetoothCacheMode::Cached)
                 .map_err(|e| format!("ATVV GetCharacteristics(cached): {e}"))?
                 .get()
                 .map_err(|e| format!("ATVV GetCharacteristics(cached) get: {e}"))?
@@ -350,9 +347,7 @@ mod imp {
             let ch = chars
                 .GetAt(i)
                 .map_err(|e| format!("ATVV GetAt({i}): {e}"))?;
-            let uuid = ch
-                .Uuid()
-                .map_err(|e| format!("ATVV Uuid: {e}"))?;
+            let uuid = ch.Uuid().map_err(|e| format!("ATVV Uuid: {e}"))?;
             if uuid == tx_guid {
                 tx = Some(ch);
             } else if uuid == audio_guid {
@@ -376,12 +371,9 @@ mod imp {
             >| {
                 if let Some(args) = args {
                     if let Ok(buf) = args.CharacteristicValue() {
-                        if let Ok(reader) =
-                            windows::Storage::Streams::DataReader::FromBuffer(&buf)
+                        if let Ok(reader) = windows::Storage::Streams::DataReader::FromBuffer(&buf)
                         {
-                            let len = reader
-                                .UnconsumedBufferLength()
-                                .unwrap_or(0) as usize;
+                            let len = reader.UnconsumedBufferLength().unwrap_or(0) as usize;
                             let mut data = vec![0u8; len];
                             let _ = reader.ReadBytes(&mut data);
                             handle_control(&app2, &inner_ctrl, &data);
@@ -421,9 +413,7 @@ mod imp {
                             if let Ok(reader) =
                                 windows::Storage::Streams::DataReader::FromBuffer(&buf)
                             {
-                                let len = reader
-                                    .UnconsumedBufferLength()
-                                    .unwrap_or(0) as usize;
+                                let len = reader.UnconsumedBufferLength().unwrap_or(0) as usize;
                                 let mut data = vec![0u8; len];
                                 let _ = reader.ReadBytes(&mut data);
                                 handle_audio(&inner_audio, &data);
@@ -500,19 +490,15 @@ mod imp {
         // 被动元数据：不动状态机（对齐小米 ATVV 语义）。
         match opcode {
             CTRL_AUDIO_SYNC if payload.len() >= 7 => {
-                let predictor =
-                    i16::from_be_bytes([payload[4], payload[5]]) as i32;
+                let predictor = i16::from_be_bytes([payload[4], payload[5]]) as i32;
                 let step_index = payload[6] as i32;
                 st.pending.clear();
                 st.pending_sync = Some((predictor, step_index));
-                log::info!(
-                    "G9N9N ATVV AUDIO_SYNC predictor={predictor} step={step_index}"
-                );
+                log::info!("G9N9N ATVV AUDIO_SYNC predictor={predictor} step={step_index}");
                 return;
             }
             CTRL_CAPS if payload.len() >= 7 => {
-                let frame_size =
-                    u16::from_be_bytes([payload[5], payload[6]]) as usize;
+                let frame_size = u16::from_be_bytes([payload[5], payload[6]]) as usize;
                 if frame_size > 0 {
                     st.frame_size = frame_size;
                 }
@@ -678,8 +664,8 @@ mod imp {
         if let Ok(writer) = DataWriter::new() {
             if writer.WriteBytes(bytes).is_ok() {
                 if let Ok(buf) = writer.DetachBuffer() {
-                    let _ = tx
-                        .WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithoutResponse);
+                    let _ =
+                        tx.WriteValueWithOptionAsync(&buf, GattWriteOption::WriteWithoutResponse);
                     log::info!("G9N9N ATVV {label} sent");
                 }
             }
@@ -700,7 +686,9 @@ mod imp {
     }
 
     fn describe_gatt_comm_status(
-        status: Option<windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus>,
+        status: Option<
+            windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus,
+        >,
     ) -> &'static str {
         use windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus;
         match status {
@@ -825,12 +813,12 @@ mod tests {
     #[test]
     fn session_id_captured_from_audio_start() {
         let payload = [0x04u8, 0x00, 0x01, 0x5A, 0x3C, 0x91];
-        assert_eq!(
-            extract_session_id(&payload),
-            Some(vec![0x5A, 0x3C, 0x91])
-        );
+        assert_eq!(extract_session_id(&payload), Some(vec![0x5A, 0x3C, 0x91]));
         // 1 字节 SessionID 也合法。
-        assert_eq!(extract_session_id(&[0x04, 0x00, 0x00, 0x77]), Some(vec![0x77]));
+        assert_eq!(
+            extract_session_id(&[0x04, 0x00, 0x00, 0x77]),
+            Some(vec![0x77])
+        );
     }
 
     #[test]
@@ -846,8 +834,14 @@ mod tests {
     #[test]
     fn payload_builders() {
         assert_eq!(build_mic_open(), vec![TX_MIC_OPEN, 0x00]);
-        assert_eq!(build_mic_extend(&[0x5A, 0x3C, 0x91]), vec![0x0E, 0x5A, 0x3C, 0x91]);
-        assert_eq!(build_mic_close(&[0x5A, 0x3C, 0x91]), vec![0x0D, 0x5A, 0x3C, 0x91]);
+        assert_eq!(
+            build_mic_extend(&[0x5A, 0x3C, 0x91]),
+            vec![0x0E, 0x5A, 0x3C, 0x91]
+        );
+        assert_eq!(
+            build_mic_close(&[0x5A, 0x3C, 0x91]),
+            vec![0x0D, 0x5A, 0x3C, 0x91]
+        );
         // SessionID 缺失时退化为纯 opcode 帧。
         assert_eq!(build_mic_extend(&[]), vec![TX_MIC_EXTEND]);
         assert_eq!(build_mic_close(&[]), vec![TX_MIC_CLOSE]);

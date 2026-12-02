@@ -113,14 +113,12 @@ pub fn dispatch(app: &AppHandle, session: &ButtonSession, action: ButtonAction) 
 #[cfg(target_os = "windows")]
 pub fn find_hid_service(
     device: &windows::Devices::Bluetooth::BluetoothLEDevice,
-) -> Result<
-    Option<windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService>,
-    String,
-> {
+) -> Result<Option<windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService>, String>
+{
+    use windows::core::GUID;
     use windows::Devices::Bluetooth::{
         BluetoothCacheMode, GenericAttributeProfile::GattCommunicationStatus,
     };
-    use windows::core::GUID;
 
     let result = device
         .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached)
@@ -144,9 +142,7 @@ pub fn find_hid_service(
         let svc = services
             .GetAt(i)
             .map_err(|e| format!("Service.GetAt({i}) 失败: {e}"))?;
-        let uuid = svc
-            .Uuid()
-            .map_err(|e| format!("Service.Uuid 失败: {e}"))?;
+        let uuid = svc.Uuid().map_err(|e| format!("Service.Uuid 失败: {e}"))?;
         if uuid == hid_guid {
             return Ok(Some(svc));
         }
@@ -210,8 +206,10 @@ pub fn subscribe_hid_over_gatt(
     let control_point_guid = windows::core::GUID::from_u128(HID_CONTROL_POINT);
     let report_guid = windows::core::GUID::from_u128(HID_REPORT);
 
-    let mut tokens: Vec<(GattCharacteristic, windows::Foundation::EventRegistrationToken)> =
-        Vec::new();
+    let mut tokens: Vec<(
+        GattCharacteristic,
+        windows::Foundation::EventRegistrationToken,
+    )> = Vec::new();
     for i in 0..n {
         let Ok(ch) = chars.GetAt(i) else { continue };
         let Ok(uuid) = ch.Uuid() else { continue };
@@ -221,16 +219,14 @@ pub fn subscribe_hid_over_gatt(
 
         if uuid == protocol_guid
             && (props.contains(GattCharacteristicProperties::Write)
-                || props
-                    .contains(GattCharacteristicProperties::WriteWithoutResponse))
+                || props.contains(GattCharacteristicProperties::WriteWithoutResponse))
         {
             write_gatt_byte(&ch, 1, "protocol_report_mode");
             continue;
         }
         if uuid == control_point_guid
             && (props.contains(GattCharacteristicProperties::Write)
-                || props
-                    .contains(GattCharacteristicProperties::WriteWithoutResponse))
+                || props.contains(GattCharacteristicProperties::WriteWithoutResponse))
         {
             write_gatt_byte(&ch, 1, "exit_suspend");
             continue;

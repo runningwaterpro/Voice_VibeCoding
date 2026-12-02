@@ -223,10 +223,7 @@ mod tests {
             "AA:BB:CC:DD:EE:FF",
         )];
         let active = resolve_active_device(&candidates, None);
-        assert_eq!(
-            active.map(|c| c.address),
-            Some("AA:BB:CC:DD:EE:FF".into())
-        );
+        assert_eq!(active.map(|c| c.address), Some("AA:BB:CC:DD:EE:FF".into()));
     }
 
     #[test]
@@ -274,8 +271,14 @@ mod tests {
 
     #[test]
     fn bridge_type_serializes_lowercase() {
-        assert_eq!(serde_json::to_string(&BridgeType::G9N9N).unwrap(), "\"g9n9n\"");
-        assert_eq!(serde_json::to_string(&BridgeType::Xiaomi).unwrap(), "\"xiaomi\"");
+        assert_eq!(
+            serde_json::to_string(&BridgeType::G9N9N).unwrap(),
+            "\"g9n9n\""
+        );
+        assert_eq!(
+            serde_json::to_string(&BridgeType::Xiaomi).unwrap(),
+            "\"xiaomi\""
+        );
     }
 }
 

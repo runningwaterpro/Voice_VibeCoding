@@ -84,7 +84,10 @@ pub fn discover_and_connect(configured_address: Option<&str>) -> Result<G9N9NCon
 }
 
 /// 保持连接监控 + HID notify 按键订阅，直到 stop 置位或设备断开
-pub fn monitor_connection(conn: &G9N9NConnection, runtime: Arc<G9N9NRuntime>) -> Result<(), String> {
+pub fn monitor_connection(
+    conn: &G9N9NConnection,
+    runtime: Arc<G9N9NRuntime>,
+) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
         windows_monitor_connection(conn, runtime)
@@ -123,11 +126,11 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
         if !is_g9n9n_candidate(&signal) {
             continue;
         }
-        if let Some(mac) = crate::bridges::xiaomi::connect::regex_lite_find_mac(&id.to_lowercase()) {
-            if let Ok(address) = crate::bridges::xiaomi::connect::normalize_bluetooth_address(&mac) {
-                if let Ok(address_u64) =
-                    crate::bridges::xiaomi::connect::address_to_u64(&address)
-                {
+        if let Some(mac) = crate::bridges::xiaomi::connect::regex_lite_find_mac(&id.to_lowercase())
+        {
+            if let Ok(address) = crate::bridges::xiaomi::connect::normalize_bluetooth_address(&mac)
+            {
+                if let Ok(address_u64) = crate::bridges::xiaomi::connect::address_to_u64(&address) {
                     // 同一设备可能枚举出多条 AEP 记录，按地址去重
                     if !candidates.iter().any(|c| c.address == address) {
                         candidates.push(G9N9NCandidate {
@@ -193,8 +196,7 @@ fn windows_discover_and_connect(
 
     let candidate = if let Some(addr) = configured_address.filter(|s| !s.trim().is_empty()) {
         let address = crate::bridges::xiaomi::connect::normalize_bluetooth_address(addr).ok()?;
-        let address_u64 =
-            crate::bridges::xiaomi::connect::address_to_u64(&address).ok()?;
+        let address_u64 = crate::bridges::xiaomi::connect::address_to_u64(&address).ok()?;
         candidates
             .iter()
             .find(|c| c.address == address)
@@ -449,13 +451,19 @@ fn subscribe_battery(
     let services_result = device
         .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached)
         .map(|e| format!("BATTERY GetGattServices: {e}"))
-        .and_then(|r| r.get().map_err(|e| format!("BATTERY GetGattServices get: {e}")));
+        .and_then(|r| {
+            r.get()
+                .map_err(|e| format!("BATTERY GetGattServices get: {e}"))
+        });
     let services_result = match services_result {
         Ok(r) if r.Status().ok() == Some(GattCommunicationStatus::Success) => Ok(r),
         _ => device
             .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Cached)
             .map(|e| format!("BATTERY GetGattServices(cached): {e}"))
-            .and_then(|r| r.get().map_err(|e| format!("BATTERY GetGattServices(cached) get: {e}"))),
+            .and_then(|r| {
+                r.get()
+                    .map_err(|e| format!("BATTERY GetGattServices(cached) get: {e}"))
+            }),
     };
     let Ok(services_result) = services_result else {
         log::warn!("G9N9N BATTERY 服务发现失败");
@@ -507,13 +515,19 @@ fn subscribe_battery(
     let result = service
         .GetCharacteristicsForUuidWithCacheModeAsync(level_guid, BluetoothCacheMode::Uncached)
         .map_err(|e| format!("BATTERY GetCharacteristics: {e}"))
-        .and_then(|r| r.get().map_err(|e| format!("BATTERY GetCharacteristics get: {e}")));
+        .and_then(|r| {
+            r.get()
+                .map_err(|e| format!("BATTERY GetCharacteristics get: {e}"))
+        });
     let Ok(result) = result else {
         log::warn!("G9N9N BATTERY 特征值发现失败");
         return;
     };
     if result.Status().ok() != Some(GattCommunicationStatus::Success) {
-        log::warn!("G9N9N BATTERY characteristics status={:?}", result.Status().ok());
+        log::warn!(
+            "G9N9N BATTERY characteristics status={:?}",
+            result.Status().ok()
+        );
         return;
     }
     let chars = match result.Characteristics() {
@@ -551,7 +565,7 @@ fn subscribe_battery(
         move |_sender: &Option<GattCharacteristic>,
               args: &Option<
             windows::Devices::Bluetooth::GenericAttributeProfile::GattValueChangedEventArgs,
-          >| {
+        >| {
             if let Some(args) = args {
                 if let Ok(buf) = args.CharacteristicValue() {
                     if let Ok(reader) = DataReader::FromBuffer(&buf) {
@@ -565,16 +579,28 @@ fn subscribe_battery(
                                 let changed = app2
                                     .as_ref()
                                     .and_then(|a| a.try_state::<BridgeState>())
-                                    .map(|s| s.get_info(BridgeType::G9N9N).battery_level != Some(level))
+                                    .map(|s| {
+                                        s.get_info(BridgeType::G9N9N).battery_level != Some(level)
+                                    })
                                     .unwrap_or(true);
                                 if let Some(a) = app2.as_ref() {
                                     if let Some(state) = a.try_state::<BridgeState>() {
-                                        state.update_device_info(BridgeType::G9N9N, None, None, Some(level));
+                                        state.update_device_info(
+                                            BridgeType::G9N9N,
+                                            None,
+                                            None,
+                                            Some(level),
+                                        );
                                     }
                                     if changed {
-                                        crate::bridges::xiaomi::key_log::emit_message(a, &format!("电量 {level}%"));
+                                        crate::bridges::xiaomi::key_log::emit_message(
+                                            a,
+                                            &format!("电量 {level}%"),
+                                        );
                                     }
-                                    log::info!("G9N9N BATTERY notify level={level}% changed={changed}");
+                                    log::info!(
+                                        "G9N9N BATTERY notify level={level}% changed={changed}"
+                                    );
                                 }
                             }
                         }
@@ -603,9 +629,4 @@ fn subscribe_battery(
 }
 
 #[cfg(not(target_os = "windows"))]
-fn subscribe_battery(
-    _app: Option<AppHandle>,
-    _device: &(),
-    _tokens: &mut Vec<()>,
-) {
-}
+fn subscribe_battery(_app: Option<AppHandle>, _device: &(), _tokens: &mut Vec<()>) {}
