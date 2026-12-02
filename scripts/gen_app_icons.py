@@ -8,10 +8,6 @@ OUT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "src-tauri",
 # User icon colors
 BLUE_TOP = (90, 178, 255)
 BLUE_BOT = (40, 140, 235)
-RED_TOP = (255, 110, 100)
-RED_BOT = (230, 55, 45)
-ORANGE_TOP = (255, 180, 80)
-ORANGE_BOT = (250, 130, 20)
 WHITE = (255, 255, 255)
 
 
@@ -121,15 +117,12 @@ def save_png(size, path, **kw):
     print(f"{size:>4} {os.path.basename(path)} {os.path.getsize(path)}")
 
 
-# ── Main blue ──
+# Main blue: only the files referenced by tauri.conf.json bundle.icon
+# and ipc/tray.rs include_bytes().
 save_png(256, os.path.join(OUT, "icon.png"), top=BLUE_TOP, bot=BLUE_BOT)
 save_png(128, os.path.join(OUT, "128x128.png"), top=BLUE_TOP, bot=BLUE_BOT)
 save_png(128, os.path.join(OUT, "128x128@2x.png"), top=BLUE_TOP, bot=BLUE_BOT)
-save_png(64, os.path.join(OUT, "icon-64.png"), top=BLUE_TOP, bot=BLUE_BOT)
-save_png(48, os.path.join(OUT, "icon-48.png"), top=BLUE_TOP, bot=BLUE_BOT)
 save_png(32, os.path.join(OUT, "32x32.png"), top=BLUE_TOP, bot=BLUE_BOT)
-save_png(24, os.path.join(OUT, "icon-24.png"), top=BLUE_TOP, bot=BLUE_BOT, simplify_small=True)
-save_png(16, os.path.join(OUT, "icon-16.png"), top=BLUE_TOP, bot=BLUE_BOT, simplify_small=True)
 
 # ICO multi-res
 ico_imgs = [make(s, top=BLUE_TOP, bot=BLUE_BOT, simplify_small=(s <= 24)) for s in (16, 24, 32, 48, 64, 128, 256)]
@@ -137,20 +130,4 @@ ico_path = os.path.join(OUT, "icon.ico")
 ico_imgs[-1].save(ico_path, format="ICO", sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)], append_images=ico_imgs[:-1])
 print("ICO", os.path.getsize(ico_path))
 
-# ── Tray ready = blue ──
-save_png(128, os.path.join(OUT, "tray-icon.png"), top=BLUE_TOP, bot=BLUE_BOT)
-save_png(32, os.path.join(OUT, "tray-icon-32.png"), top=BLUE_TOP, bot=BLUE_BOT, simplify_small=True)
-
-# ── Tray init = orange ──
-save_png(128, os.path.join(OUT, "tray-icon-init.png"), top=ORANGE_TOP, bot=ORANGE_BOT)
-save_png(32, os.path.join(OUT, "tray-icon-init-32.png"), top=ORANGE_TOP, bot=ORANGE_BOT, simplify_small=True)
-save_png(16, os.path.join(OUT, "tray-icon-init-16.png"), top=ORANGE_TOP, bot=ORANGE_BOT, simplify_small=True)
-
-# ── Tray error = red ──
-save_png(128, os.path.join(OUT, "tray-icon-error.png"), top=RED_TOP, bot=RED_BOT)
-save_png(32, os.path.join(OUT, "tray-icon-error-32.png"), top=RED_TOP, bot=RED_BOT, simplify_small=True)
-save_png(16, os.path.join(OUT, "tray-icon-error-16.png"), top=RED_TOP, bot=RED_BOT, simplify_small=True)
-
-# alias
-save_png(128, os.path.join(OUT, "icon-init.png"), top=ORANGE_TOP, bot=ORANGE_BOT)
 print("done")

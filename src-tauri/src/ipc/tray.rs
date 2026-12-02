@@ -113,18 +113,6 @@ pub fn sync_runtime_icons(app: &AppHandle, kind: TrayIconKind) {
     log::info!("tray icon -> {kind:?}");
 }
 
-/// 兼容旧调用：true=就绪绿，false=初始化黄
-pub fn sync_runtime_icons_ready(app: &AppHandle, voice_ready: bool) {
-    sync_runtime_icons(
-        app,
-        if voice_ready {
-            TrayIconKind::Ready
-        } else {
-            TrayIconKind::Init
-        },
-    );
-}
-
 fn quit_app(app: &AppHandle) {
     // 先停桥接 / HID Tap / 钩子 / 音频子进程，避免托盘退出后 remote-bridge-hub.exe 残留。
     // 钩子 stop 单一入口之一（另两处：进程退出 cleanup、托盘重启）。

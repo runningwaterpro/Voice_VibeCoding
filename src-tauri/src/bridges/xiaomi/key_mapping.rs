@@ -526,15 +526,6 @@ fn force_release_voice_shortcut(reason: &str) -> bool {
     released
 }
 
-/// ATVV opcode 路径调用（对齐 VoiceShortcut.press/release/tap）
-pub fn voice_from_atvv(app: &AppHandle, opcode: u8) {
-    match opcode {
-        0x04 => on_remote_button(app, "mic", true),
-        0x00 => on_remote_button(app, "mic", false),
-        _ => {}
-    }
-}
-
 pub fn resolve_voice_hotkey(config: &DeviceConfig) -> Vec<u16> {
     // An explicit binding, including None, is authoritative. This prevents a
     // cleared voice button from silently becoming a hard-coded right Alt.

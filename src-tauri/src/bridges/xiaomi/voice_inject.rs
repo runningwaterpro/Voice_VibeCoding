@@ -30,12 +30,6 @@ pub fn voice_chord_inject_route(vks: &[u16]) -> VoiceChordInjectRoute {
     VoiceChordInjectRoute::RequireVirtualHid
 }
 
-/// 是否允许语音路径走虚拟 HID（由运行时 `hid_injector::is_available()` 再把关）。
-pub fn voice_chord_allows_virtual_hid(vks: &[u16]) -> bool {
-    let _ = vks;
-    true
-}
-
 /// 语音注入前规范化 VK（generic Ctrl/Alt → 左 Ctrl/左 Alt 等）。
 pub fn normalize_voice_chord_vks(vks: &[u16]) -> Vec<u16> {
     crate::bridges::shared::shortcut_capture::normalize_chord_vks(vks)

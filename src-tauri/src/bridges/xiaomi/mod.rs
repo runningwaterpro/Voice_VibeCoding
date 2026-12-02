@@ -1,6 +1,6 @@
 pub mod adpcm_decoder;
 pub mod autostart;
-pub mod ble_bridge;
+pub mod buttons;
 pub mod config;
 pub mod conflict_guard;
 pub mod connect;

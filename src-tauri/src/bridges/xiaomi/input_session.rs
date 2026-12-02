@@ -4,7 +4,7 @@
 //! - 音量±：HID usage `0x80`/`0x81`（GATT）或由上层 VK 并行兜底
 //! - 语音键：ATVV Control opcode `0x08`/`0x04`/`0x00`
 
-use crate::bridges::xiaomi::ble_bridge::XiaomiButton;
+use crate::bridges::xiaomi::buttons::XiaomiButton;
 use crate::bridges::xiaomi::connect::{
     atvv_audio_subscribed, mark_atvv_audio_subscribed, mark_atvv_subscribed, reset_atvv_subscribed,
     XiaomiRuntime,

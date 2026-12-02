@@ -22,7 +22,6 @@ use std::time::{Duration, Instant};
 pub const DRIVER_ZIP_NAME: &str = "VBCABLE_Driver_Pack45.zip";
 pub const DRIVER_ZIP_SHA256: &str =
     "b950e39f01af1d04ea623c8f6d8eb9b6ea5c477c637295fabf20631c85116bfb";
-pub const CONFIGURE_SCRIPT_NAME: &str = "configure-xiaomi-audio.ps1";
 pub const DOWNLOAD_PAGE_URL: &str = "https://vb-audio.com/Cable/";
 pub const DOWNLOAD_ZIP_URL: &str =
     "https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack45.zip";
@@ -134,12 +133,6 @@ pub fn find_driver_zip() -> Option<PathBuf> {
         }
     }
     None
-}
-
-pub fn find_configure_script() -> Option<PathBuf> {
-    asset_candidates(CONFIGURE_SCRIPT_NAME)
-        .into_iter()
-        .find(|p| p.is_file())
 }
 
 /// 官方安装器文件名（64 位优先 x64）
@@ -416,7 +409,7 @@ fn probe_via_cpal() -> (bool, bool) {
 
 #[cfg(target_os = "windows")]
 fn mmdevices_endpoint_label(props: &winreg::RegKey) -> String {
-    // 对齐 configure-xiaomi-audio.ps1 / Python native_audio
+    // 对齐 Python native_audio 的端点标签拼装
     const PKEY_DEVICE: &str = "{a45c254e-df1c-4efd-8020-67d146a850e0},2";
     const PKEY_ENDPOINT: &str = "{b3f8fa53-0004-438e-9003-51a46e139bfc},6";
     let mut parts: Vec<String> = Vec::new();

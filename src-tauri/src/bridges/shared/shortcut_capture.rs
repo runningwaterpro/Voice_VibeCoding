@@ -1121,13 +1121,6 @@ impl ShortcutCaptureSession {
             timed_out,
         }
     }
-
-    pub fn is_active(&self) -> bool {
-        if self.runtime.expired() {
-            let _ = self.cancel();
-        }
-        self.runtime.capturing.load(Ordering::SeqCst)
-    }
 }
 
 impl Default for ShortcutCaptureSession {

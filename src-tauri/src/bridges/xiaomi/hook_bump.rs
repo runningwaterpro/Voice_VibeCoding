@@ -46,9 +46,3 @@ pub fn wait_for(gen: u64, current_tid: u32, hook_tid: u32, settle_ms: u64) -> Bu
     }
     BumpOutcome::TimedOut
 }
-
-pub fn reset_for_test() {
-    NEXT_GEN.store(1, Ordering::Release);
-    HANDLED_GEN.store(0, Ordering::Release);
-    *LAST_REQUEST.lock() = None;
-}

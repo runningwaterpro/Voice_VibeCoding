@@ -270,11 +270,6 @@ pub fn is_available_current() -> bool {
     DEVICES.lock().is_some()
 }
 
-/// 仅读缓存，不触发 LoadLibrary / CreateDevice（供 UI 轮询，避免卡 UI/IPC）
-pub fn is_ready_cached() -> bool {
-    DEVICES.lock().is_some()
-}
-
 /// 对齐 Python `tap`：优先 WinUHid，失败返回 false 由调用方 SendInput
 pub fn tap_vks(vks: &[u16], hold_ms: u64) -> bool {
     if vks.is_empty() || !ensure_init() {
