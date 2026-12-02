@@ -114,6 +114,8 @@ pub fn run() {
             // 语音电平/波形 UI 事件
             bridges::xiaomi::voice_meter::bind_app(app.handle().clone());
             bridges::xiaomi::conflict_guard::bind_app(app.handle().clone());
+            // G9N9N 按键发射（notify 回调线程发射 xiaomi-key 事件）
+            bridges::g9n9n::hid::bind_app(app.handle().clone());
 
             // 部署内嵌 WinUHid.dll 并尝试打开虚拟键盘（不弹 UAC；缺驱动时提示修复）
             std::thread::Builder::new()

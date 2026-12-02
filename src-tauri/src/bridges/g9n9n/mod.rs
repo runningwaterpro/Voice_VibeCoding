@@ -1,5 +1,6 @@
 pub mod button_report;
 pub mod connect;
+pub mod hid;
 
 /// G9N9N（Google Chromecast 语音遥控器）VID/PID 硬件 token。
 pub const G9N9N_VID: u16 = 0x18D1;
@@ -112,3 +113,5 @@ mod tests {
         assert!(!is_g9n9n_candidate(&G9N9NSignal::from_name("")));
     }
 }
+
+pub mod voice;

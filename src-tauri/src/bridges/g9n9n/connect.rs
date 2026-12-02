@@ -1,6 +1,7 @@
-//! G9N9N（Google Chromecast 语音遥控器）GATT 连接骨架。
+//! G9N9N（Google Chromecast 语音遥控器）GATT 连接 + 按键捕获。
 //!
-//! T1 只建连接/断开/重试骨架；按键（HID 消费页）与语音订阅留给 T3/T4。
+//! T1 建连接/断开/重试骨架；T3 在 monitor 会话里订阅 HID over GATT
+//! 服务 0x1812 notify，按键报文经 hid 模块复用小米发射管道；语音留给 T4。
 //! 小米链路零改动，本模块独立。
 
 use crate::bridges::g9n9n::{is_g9n9n_candidate, G9N9NSignal};
@@ -82,7 +83,7 @@ pub fn discover_and_connect(configured_address: Option<&str>) -> Result<G9N9NCon
     }
 }
 
-/// 保持连接监控，直到 stop 置位或设备断开
+/// 保持连接监控 + HID notify 按键订阅，直到 stop 置位或设备断开
 pub fn monitor_connection(conn: &G9N9NConnection, runtime: Arc<G9N9NRuntime>) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
@@ -246,8 +247,9 @@ fn windows_open(candidate: &G9N9NCandidate) -> Result<G9N9NConnection, String> {
         .map(|n| n.to_string())
         .unwrap_or_else(|_| candidate.name.clone());
 
-    // T3/T4：在这里发现 GATT 服务、订阅按键与语音通道。
-    log::info!("G9N9N connected remote={name} (GATT 订阅待 T3/T4）");
+    // T3：按键订阅在 monitor 会话里建立（事件驱动 notify，见
+    // windows_monitor_connection）；语音通道留给 T4。
+    log::info!("G9N9N connected remote={name} (HID notify 订阅在 monitor 会话)");
 
     Ok(G9N9NConnection {
         name: if name.is_empty() {
@@ -265,10 +267,137 @@ fn windows_monitor_connection(
     conn: &G9N9NConnection,
     runtime: Arc<G9N9NRuntime>,
 ) -> Result<(), String> {
-    // 骨架：等用户停止。真正的断连监听由 T3 接入后补齐。
-    while runtime.is_running() && !runtime.should_stop() {
+    use crate::bridges::g9n9n::hid;
+    use windows::Devices::Bluetooth::{BluetoothConnectionStatus, BluetoothLEDevice};
+    use windows::Foundation::TypedEventHandler;
+
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        );
+    }
+
+    // AppHandle 静态槽（bind_app 由 lib.rs setup 绑定，小米
+    // voice_meter/conflict_guard 同款先例）；未绑定时按键只解析不发射。
+    let app = hid::bound_app();
+    if app.is_none() {
+        log::warn!("G9N9N AppHandle 未绑定（bind_app 待接入），按键报文只解析不发射");
+    }
+
+    let device = BluetoothLEDevice::FromBluetoothAddressAsync(conn.address_u64)
+        .map_err(|e| format!("FromBluetoothAddressAsync 失败: {e}"))?
+        .get()
+        .map_err(|e| format!("打开 BLE 设备失败: {e}（请确认遥控器在范围内并已唤醒）"))?;
+
+    // 遥控器休眠时 BLE 链路未建立：与小米 input_session 同语义，
+    // 短暂复查后仍非连接即判定「等遥控器」。
+    const CONNECT_STATE_WAIT: usize = 4;
+    let mut connected = false;
+    for _ in 0..CONNECT_STATE_WAIT {
+        match device.ConnectionStatus() {
+            Ok(BluetoothConnectionStatus::Connected) => {
+                connected = true;
+                break;
+            }
+            Ok(_) => {}
+            Err(e) => return Err(format!("读取连接状态失败: {e}")),
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+    }
+    if !connected {
+        return Err("G9N9N 遥控器未连接（等待按键唤醒）".into());
+    }
+
+    // 断连监听：设备侧断开时唤醒等待循环（对齐小米 ConnectionStatusChanged 先例）
+    let disconnect = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let disconnect_w = std::sync::Arc::clone(&disconnect);
+    let conn_token = device
+        .ConnectionStatusChanged(&TypedEventHandler::new(
+            move |sender: &Option<BluetoothLEDevice>, _args| {
+                if let Some(dev) = sender {
+                    if let Ok(status) = dev.ConnectionStatus() {
+                        if status == BluetoothConnectionStatus::Disconnected {
+                            log::warn!("G9N9N remote disconnected (monitor)");
+                            disconnect_w.store(true, Ordering::SeqCst);
+                        }
+                    }
+                }
+                Ok(())
+            },
+        ))
+        .map_err(|e| format!("ConnectionStatusChanged: {e}"))?;
+
+    // T3：HID over GATT notify 按键订阅（事件驱动，无轮询）。
+    // 订阅失败不拆会话：保留连接等待（真机 AccessDenied 兜底另行决策），
+    // 只提示用户；GATT 服务发现失败才视为链路问题返回 Err 触发重连。
+    let session = std::sync::Arc::new(hid::ButtonSession::new());
+    let mut tokens = Vec::new();
+    match hid::find_hid_service(&device) {
+        Ok(Some(service)) => match hid::subscribe_hid_over_gatt(&app, &service, &session) {
+            Ok(t) => {
+                tokens = t;
+                if let Some(a) = app.as_ref() {
+                    crate::bridges::xiaomi::key_log::emit_message(
+                        a,
+                        "G9N9N HID 按键已订阅（notify）",
+                    );
+                }
+            }
+            Err(e) => {
+                log::warn!("G9N9N HID subscribe failed: {e}");
+                if let Some(a) = app.as_ref() {
+                    crate::bridges::xiaomi::key_log::emit_message(
+                        a,
+                        &format!("G9N9N HID 按键订阅失败: {e}"),
+                    );
+                }
+            }
+        },
+        Ok(None) => {
+            log::warn!("G9N9N HID service 0x1812 not found");
+            if let Some(a) = app.as_ref() {
+                crate::bridges::xiaomi::key_log::emit_message(
+                    a,
+                    "未找到 HID 服务 0x1812（按键不可用）",
+                );
+            }
+        }
+        Err(e) => {
+            let _ = device.RemoveConnectionStatusChanged(conn_token);
+            return Err(format!("G9N9N GATT 服务发现失败: {e}"));
+        }
+    }
+
+    // T4 接线：ATVV 语音会话（Control/Audio notify 事件驱动状态机）。
+    // 失败不拆会话：按键与电量仍可用，仅语音不可用。
+    if let Some(a) = app.as_ref() {
+        match crate::bridges::g9n9n::voice::start_voice_session(a, &device) {
+            Ok(true) => {
+                crate::bridges::xiaomi::key_log::emit_message(a, "G9N9N ATVV 语音通道已订阅");
+            }
+            Ok(false) => log::warn!("G9N9N ATVV 服务缺失，语音不可用"),
+            Err(e) => log::warn!("G9N9N ATVV 订阅失败: {e}"),
+        }
+    }
+
+    // T6：电池服务 0x180F / 特征 0x2A19 notify 订阅，电量复用小米显示管道。
+    if app.is_some() {
+        subscribe_battery(app.clone(), &device, &mut tokens);
+    }
+
+    while runtime.is_running() && !runtime.should_stop() && !disconnect.load(Ordering::SeqCst) {
         std::thread::sleep(std::time::Duration::from_millis(200));
     }
+
+    let _ = device.RemoveConnectionStatusChanged(conn_token);
+    for (ch, token) in tokens {
+        let _ = ch.RemoveValueChanged(token);
+    }
+
+    // 会话结束（stop 或断连）：停掉 ATVV 语音会话与保活线程。
+    crate::bridges::g9n9n::voice::stop_voice_session();
+
     if runtime.should_stop() {
         Ok(())
     } else {
@@ -289,4 +418,194 @@ pub fn wait_interruptible(runtime: &G9N9NRuntime, total: std::time::Duration) ->
         left = left.saturating_sub(step);
     }
     runtime.should_stop()
+}
+
+/// T6：电池服务 0x180F / Battery Level 0x2A19 notify 订阅。
+/// 电量写入 BridgeState（G9N9N 槽）并复用小米 emit_message 显示管道。
+/// 仅在 monitor 会话内调用（Windows）。
+#[cfg(target_os = "windows")]
+fn subscribe_battery(
+    app: Option<AppHandle>,
+    device: &windows::Devices::Bluetooth::BluetoothLEDevice,
+    tokens: &mut Vec<(
+        windows::Devices::Bluetooth::GenericAttributeProfile::GattCharacteristic,
+        windows::Foundation::EventRegistrationToken,
+    )>,
+) {
+    use crate::bridges::{BridgeState, BridgeType};
+    use tauri::Manager;
+    use windows::core::GUID;
+    use windows::Devices::Bluetooth::BluetoothCacheMode;
+    use windows::Devices::Bluetooth::GenericAttributeProfile::{
+        GattCharacteristic, GattClientCharacteristicConfigurationDescriptorValue,
+        GattCommunicationStatus, GattSharingMode,
+    };
+    use windows::Foundation::TypedEventHandler;
+    use windows::Storage::Streams::DataReader;
+
+    const BATTERY_SERVICE: u128 = 0x0000180f_0000_1000_8000_00805f9b34fb;
+    const BATTERY_LEVEL: u128 = 0x00002a19_0000_1000_8000_00805f9b34fb;
+
+    let services_result = device
+        .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached)
+        .map(|e| format!("BATTERY GetGattServices: {e}"))
+        .and_then(|r| r.get().map_err(|e| format!("BATTERY GetGattServices get: {e}")));
+    let services_result = match services_result {
+        Ok(r) if r.Status().ok() == Some(GattCommunicationStatus::Success) => Ok(r),
+        _ => device
+            .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Cached)
+            .map(|e| format!("BATTERY GetGattServices(cached): {e}"))
+            .and_then(|r| r.get().map_err(|e| format!("BATTERY GetGattServices(cached) get: {e}"))),
+    };
+    let Ok(services_result) = services_result else {
+        log::warn!("G9N9N BATTERY 服务发现失败");
+        return;
+    };
+    let services = match services_result.Services() {
+        Ok(s) => s,
+        Err(e) => {
+            log::warn!("G9N9N BATTERY Services: {e}");
+            return;
+        }
+    };
+    let count = match services.Size() {
+        Ok(n) => n,
+        Err(e) => {
+            log::warn!("G9N9N BATTERY Size: {e}");
+            return;
+        }
+    };
+    let battery_guid = GUID::from_u128(BATTERY_SERVICE);
+    let mut battery_service: Option<
+        windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService,
+    > = None;
+    for i in 0..count {
+        let svc = match services.GetAt(i) {
+            Ok(s) => s,
+            Err(e) => {
+                log::warn!("G9N9N BATTERY GetAt({i}): {e}");
+                return;
+            }
+        };
+        if let Ok(uuid) = svc.Uuid() {
+            if uuid == battery_guid {
+                battery_service = Some(svc);
+                break;
+            }
+        }
+    }
+    let Some(service) = battery_service else {
+        log::info!("G9N9N BATTERY service 0x180F not found on device");
+        return;
+    };
+
+    if let Err(e) = service.OpenAsync(GattSharingMode::SharedReadOnly) {
+        log::warn!("G9N9N BATTERY OpenAsync: {e}");
+    }
+
+    let level_guid = GUID::from_u128(BATTERY_LEVEL);
+    let result = service
+        .GetCharacteristicsForUuidWithCacheModeAsync(level_guid, BluetoothCacheMode::Uncached)
+        .map_err(|e| format!("BATTERY GetCharacteristics: {e}"))
+        .and_then(|r| r.get().map_err(|e| format!("BATTERY GetCharacteristics get: {e}")));
+    let Ok(result) = result else {
+        log::warn!("G9N9N BATTERY 特征值发现失败");
+        return;
+    };
+    if result.Status().ok() != Some(GattCommunicationStatus::Success) {
+        log::warn!("G9N9N BATTERY characteristics status={:?}", result.Status().ok());
+        return;
+    }
+    let chars = match result.Characteristics() {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!("G9N9N BATTERY Characteristics: {e}");
+            return;
+        }
+    };
+    if chars.Size().unwrap_or(0) == 0 {
+        log::warn!("G9N9N BATTERY Level characteristic missing");
+        return;
+    }
+    let ch = match chars.GetAt(0) {
+        Ok(c) => c,
+        Err(e) => {
+            log::warn!("G9N9N BATTERY GetAt: {e}");
+            return;
+        }
+    };
+
+    // BLE Battery Level (0x2A19) 把 0xFF 当作「未知」，其余按百分比截断
+    // （与小米 input_session::battery_level_byte 同语义）。
+    fn battery_level_byte(raw: u8) -> Option<u8> {
+        if raw == 0xFF {
+            None
+        } else {
+            Some(raw.min(100))
+        }
+    }
+
+    // 通知：电量变化时刷新 UI（可选，失败不阻塞会话）
+    let app2 = app.clone();
+    let handler = TypedEventHandler::new(
+        move |_sender: &Option<GattCharacteristic>,
+              args: &Option<
+            windows::Devices::Bluetooth::GenericAttributeProfile::GattValueChangedEventArgs,
+          >| {
+            if let Some(args) = args {
+                if let Ok(buf) = args.CharacteristicValue() {
+                    if let Ok(reader) = DataReader::FromBuffer(&buf) {
+                        let len = reader.UnconsumedBufferLength().unwrap_or(0);
+                        if len > 0 {
+                            let mut data = [0u8; 1];
+                            if reader.ReadBytes(&mut data).is_ok() {
+                                let Some(level) = battery_level_byte(data[0]) else {
+                                    return Ok(());
+                                };
+                                let changed = app2
+                                    .as_ref()
+                                    .and_then(|a| a.try_state::<BridgeState>())
+                                    .map(|s| s.get_info(BridgeType::G9N9N).battery_level != Some(level))
+                                    .unwrap_or(true);
+                                if let Some(a) = app2.as_ref() {
+                                    if let Some(state) = a.try_state::<BridgeState>() {
+                                        state.update_device_info(BridgeType::G9N9N, None, None, Some(level));
+                                    }
+                                    if changed {
+                                        crate::bridges::xiaomi::key_log::emit_message(a, &format!("电量 {level}%"));
+                                    }
+                                    log::info!("G9N9N BATTERY notify level={level}% changed={changed}");
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Ok(())
+        },
+    );
+    if let Ok(token) = ch.ValueChanged(&handler) {
+        let cccd_ok = ch
+            .WriteClientCharacteristicConfigurationDescriptorAsync(
+                GattClientCharacteristicConfigurationDescriptorValue::Notify,
+            )
+            .and_then(|op| op.get())
+            .map(|s| s == GattCommunicationStatus::Success)
+            .unwrap_or(false);
+        if cccd_ok {
+            tokens.push((ch.clone(), token));
+            log::info!("G9N9N BATTERY notify subscribed");
+        } else {
+            let _ = ch.RemoveValueChanged(token);
+            log::info!("G9N9N BATTERY notify unsupported");
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn subscribe_battery(
+    _app: Option<AppHandle>,
+    _device: &(),
+    _tokens: &mut Vec<()>,
+) {
 }

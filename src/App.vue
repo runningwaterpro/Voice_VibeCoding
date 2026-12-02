@@ -224,7 +224,13 @@ function scheduleFitWindowHeight() {
   }
 }
 
+/** 设备切换成功后由设置页派发，切换设备后贴一次窗口高 */
+function onDeviceSwitched() {
+  void fitWindowHeightToContent();
+}
+
 onMounted(async () => {
+  window.addEventListener("device-switched", onDeviceSwitched);
   // 先贴高再显示：避免启动瞬间露出初始 760 高的底部黑边
   try {
     await appUpdate.init();
@@ -268,6 +274,7 @@ onMounted(async () => {
 });
 
 onUnmounted(() => {
+  window.removeEventListener("device-switched", onDeviceSwitched);
   unlistenNav?.();
   unlistenConflict?.();
   unlistenUiVisibility?.();
