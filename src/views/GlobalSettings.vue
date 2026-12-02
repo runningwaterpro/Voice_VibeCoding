@@ -37,7 +37,14 @@ async function scanDevices() {
     const result = await invoke<DeviceScanResult>("enumerate_devices");
     candidates.value = result.candidates;
     activeCandidate.value = result.active;
-    if (result.candidates.length > 1) showDevicePicker.value = true;
+    // 只要有候选就显示选择界面（单台也可手动确认/切换；0 台给明确提示）
+    if (result.candidates.length > 1) {
+      showDevicePicker.value = true;
+    } else if (result.candidates.length === 1) {
+      showDevicePicker.value = true;
+    } else {
+      deviceMsg.value = "未扫描到已配对的遥控器（请先在 Windows 蓝牙设置中配对）";
+    }
   } catch (e) {
     deviceMsg.value = `扫描失败：${String(e)}`;
   }
@@ -346,7 +353,9 @@ async function checkUpdate() {
             aria-modal="true"
             aria-labelledby="device-title"
           >
-            <h3 id="device-title">发现多个遥控器，请选择</h3>
+            <h3 id="device-title">
+              {{ candidates.length > 1 ? "发现多个遥控器，请选择" : "发现遥控器" }}
+            </h3>
             <p class="device-modal-desc">
               已扫描到 {{ candidates.length }} 台设备，选择要使用的一台（选择会记住）。
             </p>
