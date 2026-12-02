@@ -2,10 +2,10 @@ name: build-nsis
 
 on:
   push:
-    branches: [main, "fix/*", "debug/*", "refactor/*"]
+    branches: [main, "fix/*", "debug/*", "refactor/*", "feat/*"]
     tags: ["v*"]
   pull_request:
-    branches: [main, "fix/*", "debug/*", "refactor/*"]
+    branches: [main, "fix/*", "debug/*", "refactor/*", "feat/*"]
   release:
     types: [published]
   workflow_dispatch:
