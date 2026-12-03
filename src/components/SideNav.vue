@@ -64,21 +64,23 @@ function stopHostPoll() {
   hostPoll = null;
 }
 
-function startHostPoll() {
-  stopHostPoll();
+function refreshHeader() {
   void refreshSession();
-  void bridge.refreshStatus("xiaomi");
-  // 共用调度器：界面隐藏时由 Rust 事件统一暂停，不必各自挂 visibilitychange。
-  hostPoll = pollEvery(() => {
-    void refreshSession();
-    void bridge.refreshStatus("xiaomi");
-  }, 2000);
+  // 顶栏电量跟随「谁连着」：两台都可能成为活跃设备，都读一次。
+  // get_device_status 只是克隆内存状态，两个 IPC / 2s 的开销可忽略。
+  void bridge.refreshAll();
 }
 
-function onVisibility() {
-  // 托盘/最小化：停 2s IPC；恢复可见立刻刷一次再开轮询
-  if (document.hidden) stopHostPoll();
-  else startHostPoll();
+function startHostPoll() {
+  stopHostPoll();
+  refreshHeader();
+  // 常驻注册，可见性交给共用调度器（Rust `ui-visibility` 事件）。
+  //
+  // 不能用 `document.hidden` 决定「是否注册」：主窗口以 visible:false 创建，
+  // 页面挂载时就是 hidden；之后从托盘恢复，WebView2 不保证派发
+  // visibilitychange。任务从未注册过，恢复可见也无从重启——顶栏电量与
+  // 连接状态会一直停在挂载那一刻（表现为灰色「—」）。
+  hostPoll = pollEvery(refreshHeader, 2000);
 }
 
 onMounted(async () => {
@@ -87,12 +89,10 @@ onMounted(async () => {
   } catch (error) {
     console.warn("voice status init failed", error);
   }
-  document.addEventListener("visibilitychange", onVisibility);
-  onVisibility();
+  startHostPoll();
 });
 
 onUnmounted(() => {
-  document.removeEventListener("visibilitychange", onVisibility);
   stopHostPoll();
 });
 
