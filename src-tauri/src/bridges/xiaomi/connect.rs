@@ -420,7 +420,11 @@ pub fn discover_and_connect(configured_address: Option<&str>) -> Result<XiaomiCo
 pub fn discover_xiaomi_candidates() -> Vec<XiaomiCandidate> {
     #[cfg(target_os = "windows")]
     {
-        windows_discover_candidates().unwrap_or_default()
+        windows_discover_candidates().unwrap_or_else(|e| {
+            // 不静默吞错：枚举失败的真正原因必须留痕，否则界面只剩“未选择”。
+            log::warn!("小米设备枚举失败: {e}");
+            Vec::new()
+        })
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -524,6 +528,17 @@ fn windows_discover_candidates() -> Result<Vec<XiaomiCandidate>, String> {
     use windows::core::GUID;
     use windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService;
     use windows::Devices::Enumeration::DeviceInformation;
+
+    // WinRT 异步枚举要求调用线程初始化 COM。设备选择 IPC 跑在 tokio 的
+    // spawn_blocking 线程上（未初始化），不在此处补初始化会以
+    // CO_E_NOTINITIALIZED 失败——错误被上层 unwrap_or_default 吞掉，
+    // 界面表现为“一台都没扫到”。S_FALSE / RPC_E_CHANGED_MODE 可忽略。
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        );
+    }
 
     let uuid = GUID::from_u128(0xab5e0001_5a21_4f05_bc7d_af01f617b664);
     let selector = GattDeviceService::GetDeviceSelectorFromUuid(uuid)

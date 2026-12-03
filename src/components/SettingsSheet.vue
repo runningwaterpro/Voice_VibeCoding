@@ -1,13 +1,23 @@
 <script setup lang="ts">
 import { onMounted } from "vue";
 import { storeToRefs } from "pinia";
+import { useRouter } from "vue-router";
 import { useGlobalSettingsStore } from "../stores/globalSettings";
+import DevicePicker from "./DevicePicker.vue";
+import type { BridgeType } from "../types";
 
 const emit = defineEmits<{
   close: [];
 }>();
 const globalSettings = useGlobalSettingsStore();
 const { settings } = storeToRefs(globalSettings);
+const router = useRouter();
+
+/** 切换设备后关闭弹层并跳到该设备的页面，用户紧接着就能点连接 */
+async function onDeviceSwitched(type: BridgeType) {
+  emit("close");
+  await router.push(type === "g9n9n" ? "/g9n9n" : "/xiaomi");
+}
 
 onMounted(async () => {
   if (!globalSettings.loaded) {
@@ -22,6 +32,8 @@ onMounted(async () => {
       <header class="settings-head">
         <h2 id="setTitle">设置</h2>
       </header>
+
+      <DevicePicker @switched="onDeviceSwitched" />
 
       <div class="settings-list">
         <label class="setting-row">

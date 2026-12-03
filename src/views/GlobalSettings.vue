@@ -3,11 +3,10 @@ import { ref, onMounted } from "vue";
 import { storeToRefs } from "pinia";
 import { useRouter } from "vue-router";
 import { open as openUrl } from "@tauri-apps/plugin-shell";
-import { invoke } from "@tauri-apps/api/core";
 import { useAppUpdateStore } from "../stores/appUpdate";
 import { useGlobalSettingsStore } from "../stores/globalSettings";
+import DevicePicker from "../components/DevicePicker.vue";
 import sanodiaLogo from "../assets/mwlt_sanodia_logo.png";
-import type { BridgeType, DeviceCandidate, DeviceScanResult } from "../types";
 
 const appUpdate = useAppUpdateStore();
 const globalSettings = useGlobalSettingsStore();
@@ -19,62 +18,12 @@ const updateHint = ref("");
 const toastVisible = ref(false);
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
-/** 设备选择：多候选时一次性提示（平时不看界面，不常驻） */
-const candidates = ref<DeviceCandidate[]>([]);
-const activeCandidate = ref<DeviceCandidate | null>(null);
-const showDevicePicker = ref(false);
-const deviceBusy = ref(false);
-const deviceMsg = ref("");
-
-const BRIDGE_LABEL: Record<BridgeType, string> = {
-  xiaomi: "小米",
-  g9n9n: "G9N9N",
-};
-
-async function scanDevices() {
-  deviceMsg.value = "";
-  try {
-    const result = await invoke<DeviceScanResult>("enumerate_devices");
-    candidates.value = result.candidates;
-    activeCandidate.value = result.active;
-    // 只要有候选就显示选择界面（单台也可手动确认/切换；0 台给明确提示）
-    if (result.candidates.length > 1) {
-      showDevicePicker.value = true;
-    } else if (result.candidates.length === 1) {
-      showDevicePicker.value = true;
-    } else {
-      deviceMsg.value = "未扫描到已配对的遥控器（请先在 Windows 蓝牙设置中配对）";
-    }
-  } catch (e) {
-    deviceMsg.value = `扫描失败：${String(e)}`;
-  }
-}
-
-async function chooseDevice(c: DeviceCandidate) {
-  if (deviceBusy.value) return;
-  deviceBusy.value = true;
-  try {
-    await invoke<DeviceCandidate>("select_device", {
-      bridgeType: c.bridge_type,
-      address: c.address,
-    });
-    activeCandidate.value = c;
-    showDevicePicker.value = false;
-    // 切换成功：通知 App 贴一次窗口高
-    window.dispatchEvent(new CustomEvent("device-switched"));
-    showSavedToast();
-  } catch (e) {
-    deviceMsg.value = `选择失败：${String(e)}`;
-  } finally {
-    deviceBusy.value = false;
-  }
-}
+/** 设备选择已抽成 DevicePicker（与设置弹层共用同一份逻辑） */
 
 onMounted(async () => {
   if (!globalSettings.loaded) {
     await globalSettings.load();
   }
-  void scanDevices();
 });
 
 function showSavedToast() {
@@ -159,32 +108,7 @@ async function checkUpdate() {
 
     <div class="page-body">
       <section class="card">
-        <h3>设备</h3>
-
-        <div class="setting-row">
-          <div class="setting-info">
-            <span class="setting-label">当前遥控器</span>
-            <span class="setting-desc">
-              {{
-                activeCandidate
-                  ? `${BRIDGE_LABEL[activeCandidate.bridge_type]} · ${
-                      activeCandidate.name || activeCandidate.address
-                    }`
-                  : "未选择（扫描到一台时自动选中）"
-              }}
-            </span>
-          </div>
-          <button
-            class="btn btn-secondary"
-            type="button"
-            :disabled="deviceBusy"
-            @click="scanDevices"
-          >
-            {{ deviceBusy ? "扫描中…" : "重新扫描" }}
-          </button>
-        </div>
-
-        <p v-if="deviceMsg" class="device-msg">{{ deviceMsg }}</p>
+        <DevicePicker />
       </section>
 
       <section class="card">
@@ -335,52 +259,6 @@ async function checkUpdate() {
       <Transition name="settings-toast">
         <div v-if="toastVisible" class="settings-toast" role="status">
           设置已保存
-        </div>
-      </Transition>
-    </Teleport>
-
-    <Teleport to="body">
-      <Transition name="device-modal">
-        <div
-          v-if="showDevicePicker"
-          class="device-backdrop"
-          role="presentation"
-          @click.self="showDevicePicker = false"
-        >
-          <div
-            class="device-modal"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="device-title"
-          >
-            <h3 id="device-title">
-              {{ candidates.length > 1 ? "发现多个遥控器，请选择" : "发现遥控器" }}
-            </h3>
-            <p class="device-modal-desc">
-              已扫描到 {{ candidates.length }} 台设备，选择要使用的一台（选择会记住）。
-            </p>
-            <ul class="device-list">
-              <li v-for="c in candidates" :key="`${c.bridge_type}:${c.address}`">
-                <button
-                  type="button"
-                  class="device-option"
-                  :disabled="deviceBusy"
-                  @click="chooseDevice(c)"
-                >
-                  <span class="device-option-type">{{ BRIDGE_LABEL[c.bridge_type] }}</span>
-                  <span class="device-option-name">{{ c.name || c.address }}</span>
-                </button>
-              </li>
-            </ul>
-            <button
-              class="btn btn-secondary device-cancel"
-              type="button"
-              :disabled="deviceBusy"
-              @click="showDevicePicker = false"
-            >
-              取消
-            </button>
-          </div>
         </div>
       </Transition>
     </Teleport>
@@ -631,128 +509,11 @@ async function checkUpdate() {
   transform: translateX(-50%) translateY(-8px);
 }
 
-.device-msg {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: var(--danger);
-}
-
-.device-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 3000;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 48px 16px;
-  background: rgba(0, 0, 0, 0.55);
-}
-
-.device-modal {
-  width: min(400px, 100%);
-  background: var(--panel);
-  border: 1px solid var(--edge, #343b46);
-  border-radius: 12px;
-  padding: 16px 18px 14px;
-  color: var(--text);
-}
-
-.device-modal h3 {
-  margin: 0 0 8px;
-  font-size: 16px;
-  font-weight: 600;
-}
-
-.device-modal-desc {
-  margin: 0 0 12px;
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-
-.device-list {
-  list-style: none;
-  margin: 0 0 12px;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.device-option {
-  width: 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--panel-2);
-  color: var(--text);
-  font-size: 13px;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-
-.device-option:hover:not(:disabled) {
-  background: var(--surface-hover);
-  border-color: var(--primary);
-}
-
-.device-option:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.device-option-type {
-  flex-shrink: 0;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--primary);
-  background: var(--surface-selected);
-  border: 1px solid var(--primary-edge, #2f6a5f);
-  border-radius: 4px;
-  padding: 2px 6px;
-}
-
-.device-option-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.device-cancel {
-  width: 100%;
-}
-
-.device-modal-enter-active,
-.device-modal-leave-active {
-  transition: opacity 180ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.device-modal-enter-active .device-modal,
-.device-modal-leave-active .device-modal {
-  transition: transform 180ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-
-.device-modal-enter-from,
-.device-modal-leave-to {
-  opacity: 0;
-}
-
-.device-modal-enter-from .device-modal,
-.device-modal-leave-to .device-modal {
-  transform: scale(0.97);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .toggle-slider,
   .toggle-slider::before,
   .settings-toast-enter-active,
-  .settings-toast-leave-active,
-  .device-modal-enter-active,
-  .device-modal-leave-active {
+  .settings-toast-leave-active {
     transition: none;
   }
 }

@@ -63,7 +63,10 @@ pub struct G9N9NConnection {
 pub fn discover_g9n9n_candidates() -> Vec<G9N9NCandidate> {
     #[cfg(target_os = "windows")]
     {
-        windows_discover_g9n9n_candidates().unwrap_or_default()
+        windows_discover_g9n9n_candidates().unwrap_or_else(|e| {
+            log::warn!("G9N9N 设备枚举失败: {e}");
+            Vec::new()
+        })
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -104,6 +107,15 @@ pub fn monitor_connection(
 fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
     use windows::core::HSTRING;
     use windows::Devices::Enumeration::DeviceInformation;
+
+    // WinRT 异步枚举要求调用线程初始化 COM（设备选择 IPC 跑在 tokio
+    // spawn_blocking 线程上，默认未初始化）。缺这一步会静默返回空表。
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(
+            None,
+            windows::Win32::System::Com::COINIT_MULTITHREADED,
+        );
+    }
 
     // 仅枚举已配对的 BLE 设备（AEP 协议选择器 + IsPaired）
     // BLE 协议 ID：{bb7bb05e-5972-42b5-94fc-76eaa7084d49}（微软文档确认值）
