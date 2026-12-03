@@ -473,9 +473,42 @@ mod imp {
         st.frames = 0;
         st.decoder.reset();
         drop(st);
+        // 会话被强制中断时也要释放已按下的语音快捷键，避免热键卡住。
+        release_voice_shortcut();
         let _ = crate::bridges::xiaomi::voice_pcm::end_session();
         crate::bridges::xiaomi::voice_meter::set_session(false);
         log::info!("G9N9N ATVV voice session stopped");
+    }
+
+    /// 读 G9N9N 自己的设备配置（与小米隔离，票 IKZZW0）。
+    fn load_g9n9n_config(app: &AppHandle) -> Option<crate::config::manager::DeviceConfig> {
+        let mgr = app.try_state::<crate::config::manager::ConfigManager>()?;
+        mgr.get_device_config("g9n9n").ok()
+    }
+
+    /// 进入流式时按下语音快捷键（读 G9N9N 配置；未配置/失败时音频照常流动）。
+    fn press_voice_shortcut(app: &AppHandle) {
+        let Some(config) = load_g9n9n_config(app) else {
+            log::warn!("G9N9N VOICE no config manager");
+            return;
+        };
+        let chord = crate::bridges::xiaomi::key_mapping::resolve_voice_hotkey(&config);
+        if chord.is_empty() {
+            log::warn!("G9N9N VOICE shortcut empty (audio still flows)");
+            return;
+        }
+        if let Err(e) = crate::bridges::xiaomi::key_mapping::press_voice_hotkey(&chord) {
+            log::warn!("G9N9N VOICE shortcut press failed: {e}");
+        } else {
+            log::info!("G9N9N VOICE shortcut down vks={chord:?}");
+        }
+    }
+
+    /// 释放语音快捷键（会话收尾 / 强制停止时调用，幂等）。
+    fn release_voice_shortcut() {
+        if let Err(e) = crate::bridges::xiaomi::key_mapping::release_voice_hotkey() {
+            log::warn!("G9N9N VOICE shortcut release failed: {e}");
+        }
     }
 
     /// Control notify 分发：AUDIO_SYNC / CAPS 被动更新解码参数，其余走状态机。
@@ -583,9 +616,13 @@ mod imp {
                 }
                 emit_voice(app, next, &st.session_id);
                 log::info!("G9N9N ATVV streaming (prev={prev:?})");
+                // 语音快捷键：按住说话端到端（T8）——按下快捷键让输入法进入听写。
+                // 未配置快捷键或注入失败时仅告警，音频照常进 VB-CABLE。
+                press_voice_shortcut(app);
             }
             VoiceState::Idle => {
                 st.session_id = None;
+                release_voice_shortcut();
                 let _ = crate::bridges::xiaomi::voice_pcm::end_session();
                 crate::bridges::xiaomi::voice_meter::set_session(false);
                 emit_voice(app, next, &None);
