@@ -129,6 +129,9 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
 
     let size = collection.Size().map_err(|e| format!("Size 失败: {e}"))?;
     let mut candidates: Vec<G9N9NCandidate> = Vec::new();
+    // 被识别规则筛掉的已配对 BLE 设备：识别规则唯一未知量是 Windows 侧
+    // 设备名，过滤为空时把清单写进日志，一轮即可定稿规则。
+    let mut unmatched: Vec<String> = Vec::new();
 
     for i in 0..size {
         let info = collection
@@ -138,6 +141,7 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
         let id = info.Id().map(|n| n.to_string()).unwrap_or_default();
         let signal = g9n9n_signal_from_interface(&name, &id);
         if !is_g9n9n_candidate(&signal) {
+            unmatched.push(format!("{name} [{id}]"));
             continue;
         }
         if let Some(mac) = crate::bridges::xiaomi::connect::regex_lite_find_mac(&id.to_lowercase())
@@ -158,6 +162,12 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
         }
     }
     candidates.sort_by(|a, b| a.address.cmp(&b.address));
+    if candidates.is_empty() && !unmatched.is_empty() {
+        log::warn!(
+            "G9N9N 识别规则未匹配任何候选；已配对 BLE 设备清单（名称 [接口 Id]）：{}",
+            unmatched.join(" ; ")
+        );
+    }
     Ok(candidates)
 }
 

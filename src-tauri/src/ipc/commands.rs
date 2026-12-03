@@ -1163,6 +1163,37 @@ pub async fn open_logs_folder(config_manager: State<'_, ConfigManager>) -> Resul
     Ok(())
 }
 
+/// 打开系统蓝牙设置（空态指引用；用户主动触发，不新增常驻进程）
+#[tauri::command]
+pub async fn open_bluetooth_settings() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::UI::Shell::ShellExecuteW;
+        use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+
+        // ShellExecuteW 直接交给系统协议处理器，比 cmd /c start 少一个进程。
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                windows::core::w!("open"),
+                windows::core::w!("ms-settings:bluetooth"),
+                windows::core::PCWSTR::null(),
+                windows::core::PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        let code = result.0 as isize;
+        if code <= 32 {
+            return Err(format!("打开蓝牙设置失败（ShellExecuteW code={code}）"));
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Err("仅支持 Windows".into())
+    }
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppLogPayload {

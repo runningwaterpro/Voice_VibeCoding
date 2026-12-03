@@ -20,6 +20,11 @@ let toastTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** 设备选择已抽成 DevicePicker（与设置弹层共用同一份逻辑） */
 
+/** 连接成功后跳到该设备页（与设置弹层的去向一致） */
+async function onDeviceSwitched(type: "xiaomi" | "g9n9n") {
+  await router.push(type === "g9n9n" ? "/g9n9n" : "/xiaomi");
+}
+
 onMounted(async () => {
   if (!globalSettings.loaded) {
     await globalSettings.load();
@@ -108,7 +113,7 @@ async function checkUpdate() {
 
     <div class="page-body">
       <section class="card">
-        <DevicePicker />
+        <DevicePicker @switched="onDeviceSwitched" />
       </section>
 
       <section class="card">

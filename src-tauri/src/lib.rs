@@ -283,6 +283,7 @@ pub fn run() {
             ipc::commands::cancel_xiaomi_vbcable_zip_download,
             ipc::commands::cancel_xiaomi_winuhid_zip_download,
             ipc::commands::open_logs_folder,
+            ipc::commands::open_bluetooth_settings,
             ipc::commands::get_app_log,
             ipc::commands::open_app_log,
             ipc::commands::quit_application,
