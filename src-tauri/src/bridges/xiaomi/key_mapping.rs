@@ -298,7 +298,10 @@ fn binding_aliases(id: &str) -> &'static [&'static str] {
 }
 
 /// 解析某设备配置对某键的动作（别名回退）。纯逻辑，跨平台可单测。
-pub fn resolve_button_action<'a>(config: &'a DeviceConfig, button_id: &str) -> Option<&'a KeyAction> {
+pub fn resolve_button_action<'a>(
+    config: &'a DeviceConfig,
+    button_id: &str,
+) -> Option<&'a KeyAction> {
     if let Some(a) = config.button_bindings.get(button_id) {
         return Some(a);
     }
@@ -1037,9 +1040,13 @@ mod tests {
     #[test]
     fn g9n9n_button_action_is_isolated_from_xiaomi_config() {
         let mut xiaomi = DeviceConfig::new();
-        xiaomi.button_bindings.insert("mic".into(), KeyAction::ComboKey(vec![0xA2, 0x5B]));
+        xiaomi
+            .button_bindings
+            .insert("mic".into(), KeyAction::ComboKey(vec![0xA2, 0x5B]));
         let mut g9n9n = DeviceConfig::new();
-        g9n9n.button_bindings.insert("mic".into(), KeyAction::ComboKey(vec![0x21, 0x44]));
+        g9n9n
+            .button_bindings
+            .insert("mic".into(), KeyAction::ComboKey(vec![0x21, 0x44]));
 
         assert_eq!(
             resolve_button_action(&g9n9n, "mic"),
