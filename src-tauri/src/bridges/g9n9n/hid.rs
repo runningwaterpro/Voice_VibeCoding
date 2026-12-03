@@ -91,15 +91,15 @@ pub fn dispatch(app: &AppHandle, session: &ButtonSession, action: ButtonAction) 
     match action {
         ButtonAction::Pressed(id) => {
             if session.gate.try_emit(id) {
-                emit_key_and_map(app, id, button_label(id), true);
+                emit_key_and_map(app, "g9n9n", id, button_label(id), true);
             } else {
-                crate::bridges::xiaomi::key_mapping::on_remote_button(app, id, true);
+                crate::bridges::xiaomi::key_mapping::on_remote_button(app, "g9n9n", id, true);
             }
             log::info!("G9N9N HID key={id} down");
         }
         ButtonAction::Released(id) => {
             // 松开：不注入，只发 up 事件 + 清状态（对齐小米松开语义）
-            emit_key_and_map(app, id, button_label(id), false);
+            emit_key_and_map(app, "g9n9n", id, button_label(id), false);
             log::info!("G9N9N HID key={id} up");
         }
     }

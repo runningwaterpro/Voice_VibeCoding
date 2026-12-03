@@ -513,7 +513,7 @@ fn handle_ioctl(app: &AppHandle, gate: &KeyEmitGate, active: &Mutex<HashSet<u16>
         if !gate.try_emit(id) {
             continue;
         }
-        emit_key_and_map(app, id, button_label(id), true);
+        emit_key_and_map(app, "xiaomi", id, button_label(id), true);
         tap_log(&format!(
             "XIAOMI HID TAP key={id} usage=0x{usage:04X} down raw={}",
             encode_hex(data)
@@ -525,7 +525,7 @@ fn handle_ioctl(app: &AppHandle, gate: &KeyEmitGate, active: &Mutex<HashSet<u16>
         if id == "unknown" {
             continue;
         }
-        emit_key_and_map(app, id, button_label(id), false);
+        emit_key_and_map(app, "xiaomi", id, button_label(id), false);
         tap_log(&format!("XIAOMI HID TAP key={id} usage=0x{usage:04X} up"));
     }
 }

@@ -72,10 +72,16 @@ pub fn emit_key_phase(app: &AppHandle, button_id: &str, label: &str, pressed: bo
     );
 }
 
-/// 对齐 Python：检测后立刻执行 button_bindings 映射
-pub fn emit_key_and_map(app: &AppHandle, button_id: &str, label: &str, pressed: bool) {
+/// 对齐 Python：检测后立刻执行 button_bindings 映射（`device` 决定读哪份配置）。
+pub fn emit_key_and_map(
+    app: &AppHandle,
+    device: &str,
+    button_id: &str,
+    label: &str,
+    pressed: bool,
+) {
     emit_key_phase(app, button_id, label, pressed);
-    crate::bridges::xiaomi::key_mapping::on_remote_button(app, button_id, pressed);
+    crate::bridges::xiaomi::key_mapping::on_remote_button(app, device, button_id, pressed);
 }
 
 pub fn emit_message(app: &AppHandle, message: &str) {

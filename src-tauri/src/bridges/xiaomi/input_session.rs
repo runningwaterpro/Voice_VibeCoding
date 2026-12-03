@@ -1815,9 +1815,9 @@ fn handle_hid_payload(
             continue;
         }
         if gate.try_emit(id) {
-            emit_key_and_map(app, id, button_label(id), true);
+            emit_key_and_map(app, "xiaomi", id, button_label(id), true);
         } else {
-            key_mapping::on_remote_button(app, id, true);
+            key_mapping::on_remote_button(app, "xiaomi", id, true);
         }
         log::info!("XIAOMI HID key={id} usage=0x{usage:04X}");
     }
@@ -1825,7 +1825,7 @@ fn handle_hid_payload(
         let btn = XiaomiButton::from_hid_usage(usage);
         let id = btn.to_button_id();
         if id != "unknown" {
-            emit_key_and_map(app, id, button_label(id), false);
+            emit_key_and_map(app, "xiaomi", id, button_label(id), false);
         }
     }
 }

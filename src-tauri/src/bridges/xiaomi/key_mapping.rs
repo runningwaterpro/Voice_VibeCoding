@@ -74,7 +74,7 @@ pub fn on_firmware_voice_key(pressed: bool) {
         mark_direct_signal("voice");
         mark_direct_signal("mic");
         emit_key_phase(&app, "mic", button_label("mic"), true);
-        handle_voice(&app, true);
+        handle_voice(&app, "xiaomi", true);
         log::debug!("XIAOMI VOICE UI down (firmware F5 fallback)");
     } else {
         if !FIRMWARE_VOICE_HELD.swap(false, Ordering::SeqCst) {
@@ -83,7 +83,7 @@ pub fn on_firmware_voice_key(pressed: bool) {
         mark_direct_signal("voice");
         mark_direct_signal("mic");
         emit_key_phase(&app, "mic", button_label("mic"), false);
-        handle_voice(&app, false);
+        handle_voice(&app, "xiaomi", false);
         log::debug!("XIAOMI VOICE UI up (firmware F5 fallback)");
     }
 }
@@ -297,7 +297,8 @@ fn binding_aliases(id: &str) -> &'static [&'static str] {
     }
 }
 
-fn lookup_action<'a>(config: &'a DeviceConfig, button_id: &str) -> Option<&'a KeyAction> {
+/// 解析某设备配置对某键的动作（别名回退）。纯逻辑，跨平台可单测。
+pub fn resolve_button_action<'a>(config: &'a DeviceConfig, button_id: &str) -> Option<&'a KeyAction> {
     if let Some(a) = config.button_bindings.get(button_id) {
         return Some(a);
     }
@@ -309,19 +310,19 @@ fn lookup_action<'a>(config: &'a DeviceConfig, button_id: &str) -> Option<&'a Ke
     None
 }
 
-fn load_xiaomi_config(app: &AppHandle) -> Option<DeviceConfig> {
+fn load_device_config(app: &AppHandle, device: &str) -> Option<DeviceConfig> {
     let mgr = app.try_state::<ConfigManager>()?;
-    mgr.get_device_config("xiaomi").ok()
+    mgr.get_device_config(device).ok()
 }
 
-/// 按下遥控器物理键后的统一处理
-pub fn on_remote_button(app: &AppHandle, button_id: &str, pressed: bool) {
+/// 按下遥控器物理键后的统一处理（`device` 决定读哪份设备配置）。
+pub fn on_remote_button(app: &AppHandle, device: &str, button_id: &str, pressed: bool) {
     // 唤醒证据：遥控器此刻醒着，会话循环会按读数年龄决定要不要补读一次。
     crate::bridges::xiaomi::input_session::request_battery_read();
     if button_id == "voice" || button_id == "mic" {
         mark_direct_signal("voice");
         mark_direct_signal("mic");
-        handle_voice(app, pressed);
+        handle_voice(app, device, pressed);
         return;
     }
 
@@ -339,8 +340,8 @@ pub fn on_remote_button(app: &AppHandle, button_id: &str, pressed: bool) {
         return;
     }
 
-    let Some(config) = load_xiaomi_config(app) else {
-        log::warn!("XIAOMI MAPPING no config manager");
+    let Some(config) = load_device_config(app, device) else {
+        log::warn!("MAPPING no config manager (device={device})");
         return;
     };
 
@@ -354,12 +355,14 @@ pub fn on_remote_button(app: &AppHandle, button_id: &str, pressed: bool) {
         match button_id {
             "back" => start_hold_repeat(
                 app.clone(),
+                device.to_string(),
                 button_id.to_string(),
                 Duration::from_millis(280),
                 Duration::from_millis(40),
             ),
             "volume_up" | "volume_down" => start_hold_repeat(
                 app.clone(),
+                device.to_string(),
                 button_id.to_string(),
                 Duration::from_millis(400),
                 Duration::from_millis(120),
@@ -367,6 +370,7 @@ pub fn on_remote_button(app: &AppHandle, button_id: &str, pressed: bool) {
             "up" | "down" | "left" | "right" | "dpad_up" | "dpad_down" | "dpad_left"
             | "dpad_right" => start_hold_repeat(
                 app.clone(),
+                device.to_string(),
                 button_id.to_string(),
                 Duration::from_millis(280),
                 Duration::from_millis(40),
@@ -386,7 +390,13 @@ fn cancel_repeat(button_id: &str) {
     *gen = gen.wrapping_add(1);
 }
 
-fn start_hold_repeat(app: AppHandle, button_id: String, delay: Duration, interval: Duration) {
+fn start_hold_repeat(
+    app: AppHandle,
+    device: String,
+    button_id: String,
+    delay: Duration,
+    interval: Duration,
+) {
     let gen = {
         let mut map = repeats();
         let e = map.as_mut().unwrap().entry(button_id.clone()).or_insert(0);
@@ -407,7 +417,7 @@ fn start_hold_repeat(app: AppHandle, button_id: String, delay: Duration, interva
                 if button_id == "tv" && !tv_gate::is_ready() {
                     break;
                 }
-                if let Some(config) = load_xiaomi_config(&app) {
+                if let Some(config) = load_device_config(&app, &device) {
                     let _ = perform_button_action(&config, &button_id);
                 }
                 std::thread::sleep(interval);
@@ -417,7 +427,7 @@ fn start_hold_repeat(app: AppHandle, button_id: String, delay: Duration, interva
 }
 
 fn perform_button_action(config: &DeviceConfig, button_id: &str) -> bool {
-    let Some(action) = lookup_action(config, button_id) else {
+    let Some(action) = resolve_button_action(config, button_id) else {
         return false;
     };
     match action {
@@ -487,8 +497,8 @@ pub fn release_voice_hotkey() -> Result<(), String> {
     }
 }
 
-fn handle_voice(app: &AppHandle, pressed: bool) {
-    let Some(config) = load_xiaomi_config(app) else {
+fn handle_voice(app: &AppHandle, device: &str, pressed: bool) {
+    let Some(config) = load_device_config(app, device) else {
         return;
     };
     // Release must still run when a user clears the mapping mid-hold.
@@ -996,7 +1006,7 @@ fn key_chord_send_input_with_extra(vks: &[u16], key_up: bool, extra_info: usize)
 
 #[cfg(test)]
 mod tests {
-    use super::resolve_voice_hotkey;
+    use super::{resolve_button_action, resolve_voice_hotkey};
     use crate::config::manager::{DeviceConfig, KeyAction};
 
     #[test]
@@ -1021,5 +1031,23 @@ mod tests {
         let mut config = DeviceConfig::new();
         config.voice_hotkey = Some(vec!["leftctrl".into(), "f8".into()]);
         assert_eq!(resolve_voice_hotkey(&config), vec![0xA2, 0x77]);
+    }
+
+    /// 票 IKZZVY：G9N9N 的按键注入必须解析 G9N9N 自己的配置。
+    #[test]
+    fn g9n9n_button_action_is_isolated_from_xiaomi_config() {
+        let mut xiaomi = DeviceConfig::new();
+        xiaomi.button_bindings.insert("mic".into(), KeyAction::ComboKey(vec![0xA2, 0x5B]));
+        let mut g9n9n = DeviceConfig::new();
+        g9n9n.button_bindings.insert("mic".into(), KeyAction::ComboKey(vec![0x21, 0x44]));
+
+        assert_eq!(
+            resolve_button_action(&g9n9n, "mic"),
+            Some(KeyAction::ComboKey(vec![0x21, 0x44]))
+        );
+        assert_eq!(
+            resolve_button_action(&xiaomi, "mic"),
+            Some(KeyAction::ComboKey(vec![0xA2, 0x5B]))
+        );
     }
 }
