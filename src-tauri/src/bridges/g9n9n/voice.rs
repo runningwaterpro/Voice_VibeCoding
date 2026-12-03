@@ -187,7 +187,7 @@ mod imp {
     use parking_lot::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
-    use tauri::{AppHandle, Emitter};
+    use tauri::{AppHandle, Emitter, Manager};
 
     /// 一次语音会话的全部可变状态。回调与保活线程共享。
     struct AtvvVoiceInner {

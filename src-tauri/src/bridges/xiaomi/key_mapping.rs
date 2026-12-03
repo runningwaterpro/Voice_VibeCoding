@@ -1050,11 +1050,11 @@ mod tests {
 
         assert_eq!(
             resolve_button_action(&g9n9n, "mic"),
-            Some(KeyAction::ComboKey(vec![0x21, 0x44]))
+            Some(&KeyAction::ComboKey(vec![0x21, 0x44]))
         );
         assert_eq!(
             resolve_button_action(&xiaomi, "mic"),
-            Some(KeyAction::ComboKey(vec![0xA2, 0x5B]))
+            Some(&KeyAction::ComboKey(vec![0xA2, 0x5B]))
         );
     }
 }
