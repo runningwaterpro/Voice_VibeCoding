@@ -165,28 +165,8 @@ pub fn subscribe_hid_over_gatt_from_id(
     )>,
     String,
 > {
-    use windows::core::HSTRING;
-    use windows::Devices::Bluetooth::GenericAttributeProfile::{GattDeviceService, GattSharingMode};
-
-    let id = HSTRING::from(interface_id);
-    let service = GattDeviceService::FromIdAsync(&id)
-        .map_err(|e| format!("HID FromIdAsync 失败: {e}"))?
-        .get()
-        .map_err(|e| format!("HID FromId get 失败: {e}"))?;
-
-    // SharedReadOnly 优先（绝不 SharedReadAndWrite 抢占 Microsoft HID），
-    // 失败放宽 SharedReadAndWrite 再试一次
-    if let Err(e) = service
-        .OpenAsync(GattSharingMode::SharedReadOnly)
-        .and_then(|op| op.get())
-    {
-        log::warn!("G9N9N HID SharedReadOnly 打开失败: {e}，尝试 SharedReadAndWrite");
-        service
-            .OpenAsync(GattSharingMode::SharedReadAndWrite)
-            .and_then(|op| op.get())
-            .map_err(|e| format!("HID 服务打开失败: {e}"))?;
-    }
-
+    // 打开形状与 ATVV 共用（open_gatt_service_from_id），避免两处漂移。
+    let service = crate::bridges::g9n9n::connect::open_gatt_service_from_id(interface_id, "HID")?;
     subscribe_hid_over_gatt(app, &service, session)
 }
 

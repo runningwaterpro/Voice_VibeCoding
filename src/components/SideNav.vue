@@ -22,18 +22,23 @@ const session = ref({
 });
 let hostPoll: PollTask | null = null;
 
+/** 活跃设备：谁连着谁活跃（两桥同时连接时小米优先，与电池芯片同一判定） */
+const activeDevice = computed<"xiaomi" | "g9n9n">(() =>
+  bridge.devices.xiaomi.status === "Connected" ? "xiaomi" : "g9n9n",
+);
+
 const xiaomiStatusText = computed(() => bridge.statusLabel(bridge.devices.xiaomi.status));
 
 /** 兜底标题跟随活跃设备：G9N9N 连着时不再显示小米语境状态 */
 const activeStatusText = computed(() =>
-  bridge.devices.g9n9n.status === "Connected"
+  activeDevice.value === "g9n9n"
     ? bridge.statusLabel(bridge.devices.g9n9n.status)
     : xiaomiStatusText.value,
 );
 
 // 电量芯片跟随活跃设备：小米连接时显示小米电量，否则显示 G9N9N 电量。
 const batteryRaw = computed(() =>
-  bridge.devices.xiaomi.status === "Connected"
+  activeDevice.value === "xiaomi"
     ? bridge.devices.xiaomi.battery_level
     : bridge.devices.g9n9n.battery_level,
 );

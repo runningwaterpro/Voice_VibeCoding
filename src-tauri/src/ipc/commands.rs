@@ -735,10 +735,17 @@ fn g9n9n_voice_snapshot(app: &AppHandle) -> VoiceSnapshot {
             PrimaryAction::RestartBridge,
         )
     } else if !voice_channel {
+        // 订阅失败原因透出 UI（票 T11 验收项）：start_voice_session
+        // 失败时 last_voice_error 留痕真实原因（AccessDenied 等）。
+        let base = "G9N9N ATVV 语音通道尚未就绪";
+        let detail = match crate::bridges::g9n9n::voice::last_voice_error() {
+            Some(err) => format!("{base}: {err}"),
+            None => base.to_string(),
+        };
         (
             VoicePhase::Recovering,
             "voice_channel_missing",
-            "G9N9N ATVV 语音通道尚未就绪",
+            detail,
             PrimaryAction::Retry,
         )
     } else {
@@ -751,7 +758,8 @@ fn g9n9n_voice_snapshot(app: &AppHandle) -> VoiceSnapshot {
     };
     VoiceSnapshot {
         generation: 0,
-        worker_alive,
+        // 调用方 current_voice_snapshot 已按 G9N9N Connected 分流至此，
+        // device_connected 恒 true；若将来有别的调用方，需改为实况查询。
         device_connected: true,
         voice_channel,
         voice_ready,

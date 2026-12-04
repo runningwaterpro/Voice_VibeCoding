@@ -198,7 +198,8 @@ mod imp {
     }
 
     /// 一次语音会话的全部可变状态。回调与保活线程共享。
-    struct AtvvVoiceInner {        /// stop_voice_session 置位后所有回调 no-op。
+    struct AtvvVoiceInner {
+        /// stop_voice_session 置位后所有回调 no-op。
         stop: AtomicBool,
         /// Transmit 特征；stop 时置 None 使残留回调写不出帧。
         tx: Option<windows::Devices::Bluetooth::GenericAttributeProfile::GattCharacteristic>,
@@ -240,38 +241,29 @@ mod imp {
     ///
     /// 阻塞仅发生在订阅阶段；之后全部由 notify 回调事件驱动。
     /// 重复调用前必须先 `stop_voice_session()`。
-    pub fn start_voice_session(
+    fn start_voice_session_inner(
         app: &AppHandle,
+        device: &windows::Devices::Bluetooth::BluetoothLEDevice,
         atvv_interface_id: &str,
-    ) -> Result<bool, String> {
-        use windows::core::{GUID, HSTRING};
+    ) -> Result<(), String> {
+        use windows::core::GUID;
         use windows::Devices::Bluetooth::BluetoothCacheMode;
         use windows::Devices::Bluetooth::GenericAttributeProfile::{
             GattCharacteristic, GattClientCharacteristicConfigurationDescriptorValue,
-            GattCommunicationStatus, GattDeviceService, GattSharingMode,
+            GattCommunicationStatus,
         };
         use windows::Foundation::TypedEventHandler;
 
-        // ---- FromIdAsync 打开 ATVV 服务（走配对设备 AQS 接口 Id，与小米
+        // ---- 取 ATVV 服务 ----
+        // 优先 FromIdAsync（走配对设备 AQS 接口 Id，与小米
         // subscribe_atvv_from_interface 同款路径）：避开特征发现 AccessDenied
         // （真机 2026-12-04：设备对象服务发现路径被系统占用，AccessDenied(3)）。
-        let id = HSTRING::from(atvv_interface_id);
-        let atvv = GattDeviceService::FromIdAsync(&id)
-            .map_err(|e| format!("ATVV FromIdAsync: {e}"))?
-            .get()
-            .map_err(|e| format!("ATVV FromId get: {e}"))?;
-
-        // ---- 打开服务（SharedReadOnly 优先，失败放宽 SharedReadAndWrite）----
-        if let Err(e) = atvv
-            .OpenAsync(GattSharingMode::SharedReadOnly)
-            .and_then(|op| op.get())
-        {
-            log::warn!("ATVV SharedReadOnly 打开失败: {e}，尝试 SharedReadAndWrite");
-            atvv
-                .OpenAsync(GattSharingMode::SharedReadAndWrite)
-                .and_then(|op| op.get())
-                .map_err(|e| format!("ATVV 服务打开失败: {e}"))?;
-        }
+        // 接口 Id 缺失（配置地址直连兜底）时退回设备服务发现。
+        let atvv = if atvv_interface_id.is_empty() {
+            discover_atvv_service_from_device(device)?
+        } else {
+            crate::bridges::g9n9n::connect::open_gatt_service_from_id(atvv_interface_id, "ATVV")?
+        };
 
         // ---- 发现三个特征 ----
         let chars_result = atvv
@@ -372,6 +364,7 @@ mod imp {
         log::info!("G9N9N ATVV control subscribed");
 
         // ---- 订阅 Audio（ADPCM → VB-CABLE）----
+        let mut audio_subscribed = false;
         if let Some(audio_ch) = audio {
             let inner_audio = Arc::clone(&inner);
             let audio_handler = TypedEventHandler::new(
@@ -403,6 +396,7 @@ mod imp {
                     .map(|s| s == GattCommunicationStatus::Success)
                     .unwrap_or(false);
                 if audio_cccd {
+                    audio_subscribed = true;
                     log::info!("G9N9N ATVV audio subscribed");
                 } else {
                     let _ = audio_ch.RemoveValueChanged(audio_token);
@@ -413,13 +407,101 @@ mod imp {
             log::warn!("G9N9N ATVV audio characteristic not found");
         }
 
+        if !audio_subscribed {
+            // Control 订阅成功但 Audio 不可用：语音流无法接收，视为订阅失败。
+            return Err("ATVV Audio 特征缺失/CCCD 失败".into());
+        }
+
         // Audio 走小米链路同一管道：后台预热 VB-CABLE 通路。
         crate::bridges::xiaomi::voice_pcm::warmup_async();
         *CURRENT.lock() = Some(Arc::clone(&inner));
         VOICE_CHANNEL_READY.store(true, Ordering::SeqCst);
         emit_voice(app, VoiceState::Idle, &None);
         log::info!("G9N9N ATVV voice session ready");
-        Ok(true)
+        Ok(())
+    }
+
+    /// 最近一次 ATVV 订阅失败原因（None = 就绪或从未失败）。
+    /// ipc 快照按活跃设备消费，透出 UI 明示原因（票 T11 验收项）。
+    static LAST_VOICE_ERROR: Mutex<Option<String>> = Mutex::new(None);
+
+    /// 最近一次 ATVV 订阅失败原因（供 ipc 快照透出 UI）。
+    pub fn last_voice_error() -> Option<String> {
+        LAST_VOICE_ERROR.lock().clone()
+    }
+
+    /// 订阅入口：失败原因统一留痕后返回（供 ipc 快照透出 UI）。
+    /// 成功清除留痕（语义：反映最近一次订阅结果）。
+    pub fn start_voice_session(
+        app: &AppHandle,
+        device: &windows::Devices::Bluetooth::BluetoothLEDevice,
+        atvv_interface_id: &str,
+    ) -> Result<(), String> {
+        let result = start_voice_session_inner(app, device, atvv_interface_id);
+        match &result {
+            Err(e) => {
+                log::warn!("G9N9N ATVV 订阅失败: {e}");
+                *LAST_VOICE_ERROR.lock() = Some(e.clone());
+            }
+            Ok(()) => {
+                *LAST_VOICE_ERROR.lock() = None;
+            }
+        }
+        result
+    }
+
+    /// 设备对象服务发现兜底（接口 Id 缺失时）：Uncached 失败回退 Cached。
+    fn discover_atvv_service_from_device(
+        device: &windows::Devices::Bluetooth::BluetoothLEDevice,
+    ) -> Result<GattDeviceService, String> {
+        use windows::core::GUID;
+        use windows::Devices::Bluetooth::BluetoothCacheMode;
+        use windows::Devices::Bluetooth::GenericAttributeProfile::{
+            GattCommunicationStatus, GattDeviceService,
+        };
+
+        let services_result = device
+            .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached)
+            .map_err(|e| format!("ATVV GetGattServices: {e}"))?
+            .get()
+            .map_err(|e| format!("ATVV GetGattServices get: {e}"))?;
+        let services_result = if services_result
+            .Status()
+            .ok()
+            .is_some_and(|s| s == GattCommunicationStatus::Success)
+        {
+            services_result
+        } else {
+            device
+                .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Cached)
+                .map_err(|e| format!("ATVV GetGattServices(cached): {e}"))?
+                .get()
+                .map_err(|e| format!("ATVV GetGattServices(cached) get: {e}"))?
+        };
+        if !services_result
+            .Status()
+            .ok()
+            .is_some_and(|s| s == GattCommunicationStatus::Success)
+        {
+            return Err("ATVV 服务发现失败".into());
+        }
+        let services = services_result
+            .Services()
+            .map_err(|e| format!("ATVV Services: {e}"))?;
+        let count = services
+            .Size()
+            .map_err(|e| format!("ATVV Services size: {e}"))?;
+        let atvv_guid = GUID::from_u128(ATVV_SERVICE_UUID);
+        for i in 0..count {
+            let svc = services
+                .GetAt(i)
+                .map_err(|e| format!("ATVV GetAt({i}): {e}"))?;
+            let uuid = svc.Uuid().map_err(|e| format!("ATVV Uuid: {e}"))?;
+            if uuid == atvv_guid {
+                return Ok(svc);
+            }
+        }
+        Err("设备上未发现 ATVV 服务".into())
     }
 
     /// 停止会话：置 stop、补写 MIC_CLOSE（若仍开着）、复位状态与音频。
@@ -713,10 +795,10 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{start_voice_session, stop_voice_session, voice_channel_ready};
+pub use imp::{start_voice_session, stop_voice_session, voice_channel_ready, last_voice_error};
 
 #[cfg(not(target_os = "windows"))]
-pub fn start_voice_session(_app: &tauri::AppHandle) -> Result<bool, String> {
+pub fn start_voice_session(_app: &tauri::AppHandle, _atvv_interface_id: &str) -> Result<(), String> {
     Err("G9N9N 语音链路仅支持 Windows".into())
 }
 

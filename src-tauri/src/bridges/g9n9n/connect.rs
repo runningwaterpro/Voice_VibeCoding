@@ -45,6 +45,9 @@ impl G9N9NRuntime {
     }
 }
 
+/// 电池服务 UUID（0x180F，T6 电量显示；同样走 FromIdAsync 打开）。
+const BATTERY_SERVICE_UUID: u128 = 0x0000180f_0000_1000_8000_00805f9b34fb;
+
 #[derive(Debug, Clone)]
 pub struct G9N9NCandidate {
     pub name: String,
@@ -54,6 +57,8 @@ pub struct G9N9NCandidate {
     pub atvv_interface_id: String,
     /// HID 服务 AQS 接口 Id（FromIdAsync 打开按键服务的依据）
     pub hid_interface_id: String,
+    /// 电池服务 AQS 接口 Id（FromIdAsync 打开电量服务的依据）
+    pub battery_interface_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -65,6 +70,8 @@ pub struct G9N9NConnection {
     pub atvv_interface_id: String,
     /// HID 服务 AQS 接口 Id（供 monitor 会话 FromIdAsync 打开）
     pub hid_interface_id: String,
+    /// 电池服务 AQS 接口 Id（供 monitor 会话 FromIdAsync 打开）
+    pub battery_interface_id: String,
 }
 
 /// 枚举已配对的 G9N9N 候选设备（非 Windows 返回空表）
@@ -189,12 +196,14 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
         );
     }
 
-    // 双选择器枚举：ATVV（语音）+ HID 0x1812（按键）各取 AQS 接口 Id，
-    // monitor 会话用 FromIdAsync 打开服务（走配对设备接口 Id，避开系统
-    // HID 客户端占用——真机 2026-12-04 实证：设备对象服务发现路径对
+    // 双选择器枚举：ATVV（语音）+ HID 0x1812（按键）+ 电池 0x180F（电量）
+    // 各取 AQS 接口 Id，monitor 会话用 FromIdAsync 打开服务（走配对设备接口 Id，
+    // 避开系统 HID 客户端占用——真机 2026-12-04 实证：设备对象服务发现路径对
     // HID/ATVV 特征发现返回 AccessDenied，小米 FromIdAsync 路径同机有效）。
+    // 设备对象在 monitor 里仅保留 BLE 连接状态监听用途（票 T10 方案 4）。
     let atvv_rows = enumerate_service_interfaces(crate::bridges::g9n9n::voice::ATVV_SERVICE_UUID)?;
     let hid_rows = enumerate_service_interfaces(crate::bridges::g9n9n::hid::HID_SERVICE)?;
+    let battery_rows = enumerate_service_interfaces(BATTERY_SERVICE_UUID)?;
 
     let mut unmatched: Vec<String> = Vec::new();
     let mut mac_failed: Vec<String> = Vec::new();
@@ -214,6 +223,7 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
                     address_u64,
                     atvv_interface_id: id.clone(),
                     hid_interface_id: String::new(),
+                    battery_interface_id: String::new(),
                 });
         }
     }
@@ -229,6 +239,23 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
                     address_u64,
                     atvv_interface_id: String::new(),
                     hid_interface_id: id.clone(),
+                    battery_interface_id: String::new(),
+                });
+        }
+    }
+    for (name, id) in &battery_rows {
+        if let Some((address, address_u64)) = validated_row(name, id, &mut unmatched, &mut mac_failed)
+        {
+            by_address
+                .entry(address.clone())
+                .and_modify(|c| c.battery_interface_id = id.clone())
+                .or_insert_with(move || G9N9NCandidate {
+                    name: name.trim().to_string(),
+                    address,
+                    address_u64,
+                    atvv_interface_id: String::new(),
+                    hid_interface_id: String::new(),
+                    battery_interface_id: id.clone(),
                 });
         }
     }
@@ -311,6 +338,7 @@ fn windows_discover_and_connect(
                     address_u64,
                     atvv_interface_id: String::new(),
                     hid_interface_id: String::new(),
+                    battery_interface_id: String::new(),
                 })
             })
     } else if candidates.len() == 1 {
@@ -368,7 +396,41 @@ fn windows_open(candidate: &G9N9NCandidate) -> Result<G9N9NConnection, String> {
         address_u64: candidate.address_u64,
         atvv_interface_id: candidate.atvv_interface_id.clone(),
         hid_interface_id: candidate.hid_interface_id.clone(),
+        battery_interface_id: candidate.battery_interface_id.clone(),
     })
+}
+
+/// FromIdAsync 打开 GATT 服务（SharedReadOnly 优先，失败放宽 SharedReadAndWrite）。
+/// hid.rs / voice.rs 共用，避免两处打开形状漂移（对齐小米
+/// subscribe_atvv_from_interface 的 SharedReadOnly→SharedReadAndWrite 顺序）。
+#[cfg(target_os = "windows")]
+pub(crate) fn open_gatt_service_from_id(
+    interface_id: &str,
+    label: &str,
+) -> Result<
+    windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService,
+    String,
+> {
+    use windows::core::HSTRING;
+    use windows::Devices::Bluetooth::GenericAttributeProfile::{GattDeviceService, GattSharingMode};
+
+    let id = HSTRING::from(interface_id);
+    let service = GattDeviceService::FromIdAsync(&id)
+        .map_err(|e| format!("{label} FromIdAsync 失败: {e}"))?
+        .get()
+        .map_err(|e| format!("{label} FromId get 失败: {e}"))?;
+
+    if let Err(e) = service
+        .OpenAsync(GattSharingMode::SharedReadOnly)
+        .and_then(|op| op.get())
+    {
+        log::warn!("{label} SharedReadOnly 打开失败: {e}，尝试 SharedReadAndWrite");
+        service
+            .OpenAsync(GattSharingMode::SharedReadAndWrite)
+            .and_then(|op| op.get())
+            .map_err(|e| format!("{label} 服务打开失败: {e}"))?;
+    }
+    Ok(service)
 }
 
 /// HID 按键订阅结果：订阅失败不拆会话（保留连接等待），UI 明示原因。
@@ -507,18 +569,23 @@ fn windows_monitor_connection(
     // T4 接线：ATVV 语音会话（FromIdAsync 打开服务 + Control/Audio notify
     // 事件驱动状态机）。失败不拆会话：按键与电量仍可用，仅语音不可用。
     if let Some(a) = app.as_ref() {
-        match crate::bridges::g9n9n::voice::start_voice_session(a, &conn.atvv_interface_id) {
-            Ok(true) => {
+        match crate::bridges::g9n9n::voice::start_voice_session(a, &device, &conn.atvv_interface_id) {
+            Ok(()) => {
                 crate::bridges::xiaomi::key_log::emit_message(a, "G9N9N ATVV 语音通道已订阅");
             }
-            Ok(false) => log::warn!("G9N9N ATVV 服务缺失，语音不可用"),
             Err(e) => log::warn!("G9N9N ATVV 订阅失败: {e}"),
         }
     }
 
     // T6：电池服务 0x180F / 特征 0x2A19 notify 订阅，电量复用小米显示管道。
+    // FromIdAsync 打开（接口 Id 缺失时退回设备服务发现）。
     if app.is_some() {
-        subscribe_battery(app.clone(), &device, &mut tokens);
+        if conn.battery_interface_id.is_empty() {
+            subscribe_battery_from_device(app.clone(), &device, &mut tokens);
+        } else if let Err(e) = subscribe_battery_from_id(app.clone(), &conn.battery_interface_id, &mut tokens) {
+            log::warn!("G9N9N BATTERY FromIdAsync 失败: {e}，退回设备服务发现");
+            subscribe_battery_from_device(app.clone(), &device, &mut tokens);
+        }
     }
 
     while runtime.is_running() && !runtime.should_stop() && !disconnect.load(Ordering::SeqCst) {
@@ -556,10 +623,25 @@ pub fn wait_interruptible(runtime: &G9N9NRuntime, total: std::time::Duration) ->
 }
 
 /// T6：电池服务 0x180F / Battery Level 0x2A19 notify 订阅。
-/// 电量写入 BridgeState（G9N9N 槽）并复用小米 emit_message 显示管道。
+/// FromIdAsync 主路径（走配对设备接口 Id，与 HID/ATVV 同款理由）。
 /// 仅在 monitor 会话内调用（Windows）。
 #[cfg(target_os = "windows")]
-fn subscribe_battery(
+fn subscribe_battery_from_id(
+    app: Option<AppHandle>,
+    interface_id: &str,
+    tokens: &mut Vec<(
+        windows::Devices::Bluetooth::GenericAttributeProfile::GattCharacteristic,
+        windows::Foundation::EventRegistrationToken,
+    )>,
+) -> Result<(), String> {
+    let service = open_gatt_service_from_id(interface_id, "BATTERY")?;
+    subscribe_battery_core(app, service, tokens);
+    Ok(())
+}
+
+/// 设备服务发现兜底（接口 Id 缺失时）：发现电池服务后委托核心。
+#[cfg(target_os = "windows")]
+fn subscribe_battery_from_device(
     app: Option<AppHandle>,
     device: &windows::Devices::Bluetooth::BluetoothLEDevice,
     tokens: &mut Vec<(
@@ -567,19 +649,10 @@ fn subscribe_battery(
         windows::Foundation::EventRegistrationToken,
     )>,
 ) {
-    use crate::bridges::{BridgeState, BridgeType};
-    use tauri::Manager;
     use windows::core::GUID;
-    use windows::Devices::Bluetooth::BluetoothCacheMode;
-    use windows::Devices::Bluetooth::GenericAttributeProfile::{
-        GattCharacteristic, GattClientCharacteristicConfigurationDescriptorValue,
-        GattCommunicationStatus, GattSharingMode,
-    };
-    use windows::Foundation::TypedEventHandler;
-    use windows::Storage::Streams::DataReader;
+    use windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService;
 
     const BATTERY_SERVICE: u128 = 0x0000180f_0000_1000_8000_00805f9b34fb;
-    const BATTERY_LEVEL: u128 = 0x00002a19_0000_1000_8000_00805f9b34fb;
 
     // Uncached 失败回退 Cached（与小米 input_session 同款 GATT 发现写法）
     let services_result = load_gatt_services(device);
@@ -602,9 +675,7 @@ fn subscribe_battery(
         }
     };
     let battery_guid = GUID::from_u128(BATTERY_SERVICE);
-    let mut battery_service: Option<
-        windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService,
-    > = None;
+    let mut battery_service: Option<GattDeviceService> = None;
     for i in 0..count {
         let svc = match services.GetAt(i) {
             Ok(s) => s,
@@ -624,6 +695,31 @@ fn subscribe_battery(
         log::info!("G9N9N BATTERY service 0x180F not found on device");
         return;
     };
+    subscribe_battery_core(app, service, tokens);
+}
+
+/// 电池订阅核心：发现 Battery Level 0x2A19 + CCCD notify。
+#[cfg(target_os = "windows")]
+fn subscribe_battery_core(
+    app: Option<AppHandle>,
+    service: windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService,
+    tokens: &mut Vec<(
+        windows::Devices::Bluetooth::GenericAttributeProfile::GattCharacteristic,
+        windows::Foundation::EventRegistrationToken,
+    )>,
+) {
+    use crate::bridges::{BridgeState, BridgeType};
+    use tauri::Manager;
+    use windows::core::GUID;
+    use windows::Devices::Bluetooth::BluetoothCacheMode;
+    use windows::Devices::Bluetooth::GenericAttributeProfile::{
+        GattCharacteristic, GattClientCharacteristicConfigurationDescriptorValue,
+        GattCommunicationStatus, GattSharingMode,
+    };
+    use windows::Foundation::TypedEventHandler;
+    use windows::Storage::Streams::DataReader;
+
+    const BATTERY_LEVEL: u128 = 0x00002a19_0000_1000_8000_00805f9b34fb;
 
     if let Err(e) = service.OpenAsync(GattSharingMode::SharedReadOnly) {
         log::warn!("G9N9N BATTERY OpenAsync: {e}");
@@ -747,7 +843,12 @@ fn subscribe_battery(
 }
 
 #[cfg(not(target_os = "windows"))]
-fn subscribe_battery(_app: Option<AppHandle>, _device: &(), _tokens: &mut Vec<()>) {}
+fn subscribe_battery_from_id(
+    _app: Option<AppHandle>,
+    _interface_id: &str,
+    _tokens: &mut Vec<()>,
+) {
+}
 
 /// GATT 服务发现（Uncached 失败回退 Cached），返回首个成功结果。
 /// 与小米 input_session 的 GetGattServicesWithCacheModeAsync 用法同款。
