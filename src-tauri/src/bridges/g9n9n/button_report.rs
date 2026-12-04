@@ -20,8 +20,8 @@ pub enum ButtonEvent {
     Released,
 }
 
-/// 索引码表（Report 1，idx 1..=17）对应的 Consumer Usage，供一致性测试使用。
-const INDEXED_USAGES: [u16; 17] = [
+/// 索引码表（Report 1，idx 1..=18）对应的 Consumer Usage，供一致性测试使用。
+const INDEXED_USAGES: [u16; 18] = [
     0x019E, // 01 power
     0x00CD, // 02 play_pause
     0x0042, // 03 up
@@ -214,7 +214,7 @@ mod tests {
 
     #[test]
     fn one_byte_unknown_index_is_none() {
-        assert_eq!(parse_button_report(&[0x12]), None);
+        assert_eq!(parse_button_report(&[0x13]), None);
         assert_eq!(parse_button_report(&[0x7F]), None);
     }
 
@@ -344,7 +344,7 @@ mod tests {
 
     #[test]
     fn every_index_decodes_to_expected_id() {
-        let cases: &[(u8, &str); 17] = &[
+        let cases: &[(u8, &str); 18] = &[
             (0x01, "power"),
             (0x02, "play_pause"),
             (0x03, "up"),
@@ -362,6 +362,7 @@ mod tests {
             (0x0F, "netflix"),
             (0x10, "custom"),
             (0x11, "input"),
+            (0x12, "mic"),
         ];
         for &(idx, id) in cases {
             assert_eq!(
