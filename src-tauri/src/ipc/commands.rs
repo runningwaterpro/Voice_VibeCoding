@@ -1,7 +1,10 @@
 //! Tauri IPC 命令 — 前端调用后端的所有接口
 
 use crate::bridges::xiaomi::connect::{self, XiaomiRuntime};
-use crate::bridges::xiaomi::voice_session::{snapshot_from_readiness, VoiceSnapshot};
+use crate::bridges::xiaomi::voice_session::{
+    snapshot_from_readiness, AudioOutcome, InjectionOutcome, PrimaryAction, VoicePhase,
+    VoiceSnapshot,
+};
 use crate::bridges::{BridgeState, BridgeStatus, BridgeType, DeviceCandidate, DeviceInfo};
 use crate::config::manager::{ConfigManager, DeviceConfig, GlobalSettings, KeyAction};
 use serde::{Deserialize, Serialize};
@@ -703,7 +706,82 @@ pub async fn get_voice_snapshot(app: AppHandle) -> Result<VoiceSnapshot, String>
     Ok(snapshot)
 }
 
+/// G9N9N 桥活跃时的语音快照（票 T11）。
+///
+/// 字段语义对齐小米快照；差异：G9N9N 语音路径不用 WinUHid（快捷键走
+/// 组合键注入），voice_ready 不含 winuhid 项；generation 恒 0
+/// （G9N9N 会话无代际计数，快照即实况）。
+fn g9n9n_voice_snapshot(app: &AppHandle) -> VoiceSnapshot {
+    let worker_alive = app
+        .try_state::<std::sync::Arc<crate::bridges::g9n9n::connect::G9N9NRuntime>>()
+        .map(|runtime| runtime.is_running())
+        .unwrap_or(false);
+    let voice_channel = crate::bridges::g9n9n::voice::voice_channel_ready();
+    let audio_ready = crate::audio::vb_cable::voice_env_status().ready
+        && crate::audio::pcm_router::audio_router_ready();
+    let voice_ready = worker_alive && voice_channel && audio_ready;
+    let (phase, status_code, detail, primary_action) = if voice_ready {
+        (
+            VoicePhase::Ready,
+            "ready",
+            "语音环境已就绪",
+            PrimaryAction::None,
+        )
+    } else if !worker_alive {
+        (
+            VoicePhase::Recovering,
+            "bridge_down",
+            "桥接未运行",
+            PrimaryAction::RestartBridge,
+        )
+    } else if !voice_channel {
+        (
+            VoicePhase::Recovering,
+            "voice_channel_missing",
+            "G9N9N ATVV 语音通道尚未就绪",
+            PrimaryAction::Retry,
+        )
+    } else {
+        (
+            VoicePhase::Recovering,
+            "audio_missing",
+            "音频路由尚未就绪",
+            PrimaryAction::RepairAudio,
+        )
+    };
+    VoiceSnapshot {
+        generation: 0,
+        worker_alive,
+        device_connected: true,
+        voice_channel,
+        voice_ready,
+        first_audio_packet: false,
+        pressed: false,
+        injection: InjectionOutcome::NotAttempted,
+        audio: if audio_ready {
+            AudioOutcome::Ready
+        } else {
+            AudioOutcome::Unknown
+        },
+        phase,
+        status_code: status_code.into(),
+        detail: detail.into(),
+        primary_action,
+        resources_clean: true,
+        auto_recovering: false,
+    }
+}
+
 pub fn current_voice_snapshot(app: &AppHandle) -> VoiceSnapshot {
+    // 按活跃设备取数（票 T11）：G9N9N 已连接时查 G9N9N 桥，
+    // 不再把小米语境的语音状态误显给 G9N9N 用户。
+    let g9n9n_connected = app
+        .try_state::<BridgeState>()
+        .map(|state| state.get_info(BridgeType::G9N9N).status == BridgeStatus::Connected)
+        .unwrap_or(false);
+    if g9n9n_connected {
+        return g9n9n_voice_snapshot(app);
+    }
     let worker_alive = app
         .try_state::<Arc<XiaomiRuntime>>()
         .map(|runtime| runtime.running.load(std::sync::atomic::Ordering::SeqCst))

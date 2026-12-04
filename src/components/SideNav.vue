@@ -24,6 +24,13 @@ let hostPoll: PollTask | null = null;
 
 const xiaomiStatusText = computed(() => bridge.statusLabel(bridge.devices.xiaomi.status));
 
+/** 兜底标题跟随活跃设备：G9N9N 连着时不再显示小米语境状态 */
+const activeStatusText = computed(() =>
+  bridge.devices.g9n9n.status === "Connected"
+    ? bridge.statusLabel(bridge.devices.g9n9n.status)
+    : xiaomiStatusText.value,
+);
+
 // 电量芯片跟随活跃设备：小米连接时显示小米电量，否则显示 G9N9N 电量。
 const batteryRaw = computed(() =>
   bridge.devices.xiaomi.status === "Connected"
@@ -45,7 +52,7 @@ async function refreshSession() {
   await voiceStatus.refresh();
   const snapshot = voiceStatus.snapshot;
   if (!snapshot) {
-    session.value = { tone: "idle", title: xiaomiStatusText.value, sub: "" };
+    session.value = { tone: "idle", title: activeStatusText.value, sub: "" };
     return;
   }
   if (snapshot.voice_ready) {
