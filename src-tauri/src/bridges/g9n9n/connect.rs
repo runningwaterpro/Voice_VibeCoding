@@ -50,6 +50,10 @@ pub struct G9N9NCandidate {
     pub name: String,
     pub address: String,
     pub address_u64: u64,
+    /// ATVV 服务 AQS 接口 Id（FromIdAsync 打开语音服务的依据）
+    pub atvv_interface_id: String,
+    /// HID 服务 AQS 接口 Id（FromIdAsync 打开按键服务的依据）
+    pub hid_interface_id: String,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +61,10 @@ pub struct G9N9NConnection {
     pub name: String,
     pub address: String,
     pub address_u64: u64,
+    /// ATVV 服务 AQS 接口 Id（供 monitor 会话 FromIdAsync 打开）
+    pub atvv_interface_id: String,
+    /// HID 服务 AQS 接口 Id（供 monitor 会话 FromIdAsync 打开）
+    pub hid_interface_id: String,
 }
 
 /// 枚举已配对的 G9N9N 候选设备（非 Windows 返回空表）
@@ -103,12 +111,75 @@ pub fn monitor_connection(
     }
 }
 
+/// 按服务 UUID 枚举已配对 BLE 设备的 AQS 接口 Id 行（名称, 接口 Id）。
+///
+/// FromIdAsync 打开服务的依据：与小米 input_session 同款选择器路径
+/// （真机验证：GATT 服务选择器在此机有效）。
 #[cfg(target_os = "windows")]
-fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
+fn enumerate_service_interfaces(service_uuid: u128) -> Result<Vec<(String, String)>, String> {
     use windows::core::GUID;
     use windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService;
     use windows::Devices::Enumeration::DeviceInformation;
 
+    let selector = GattDeviceService::GetDeviceSelectorFromUuid(GUID::from_u128(service_uuid))
+        .map_err(|e| format!("GetDeviceSelectorFromUuid({service_uuid:032x}) 失败: {e}"))?;
+    let collection = DeviceInformation::FindAllAsyncAqsFilter(&selector)
+        .map_err(|e| format!("FindAllAsyncAqsFilter 失败: {e}"))?
+        .get()
+        .map_err(|e| format!("枚举 GATT 接口失败: {e}"))?;
+    let size = collection.Size().map_err(|e| format!("Size 失败: {e}"))?;
+    let mut rows = Vec::with_capacity(size as usize);
+    for i in 0..size {
+        let info = collection
+            .GetAt(i)
+            .map_err(|e| format!("GetAt({i}) 失败: {e}"))?;
+        let name = info.Name().map(|n| n.to_string()).unwrap_or_default();
+        let id = info.Id().map(|n| n.to_string()).unwrap_or_default();
+        rows.push((name, id));
+    }
+    Ok(rows)
+}
+
+/// 一行枚举结果 → (归一化地址, address_u64)。
+/// 识别不通过或 MAC 提取失败返回 None（调用方留痕）。
+#[cfg(target_os = "windows")]
+fn validated_row(
+    name: &str,
+    id: &str,
+    unmatched: &mut Vec<String>,
+    mac_failed: &mut Vec<String>,
+) -> Option<(String, u64)> {
+    let signal = g9n9n_signal_from_interface(name, id);
+    if !is_g9n9n_candidate(&signal) {
+        unmatched.push(format!("{name} [{id}]"));
+        return None;
+    }
+    let mac = match crate::bridges::xiaomi::connect::regex_lite_find_mac(&id.to_lowercase()) {
+        Some(mac) => mac,
+        None => {
+            mac_failed.push(format!("{name} [{id}]"));
+            return None;
+        }
+    };
+    let address = match crate::bridges::xiaomi::connect::normalize_bluetooth_address(&mac) {
+        Ok(address) => address,
+        Err(e) => {
+            mac_failed.push(format!("{name} [{id}] 归一化失败: {e}"));
+            return None;
+        }
+    };
+    let address_u64 = match crate::bridges::xiaomi::connect::address_to_u64(&address) {
+        Ok(v) => v,
+        Err(e) => {
+            mac_failed.push(format!("{name} [{id}] 地址转换失败: {e}"));
+            return None;
+        }
+    };
+    Some((address, address_u64))
+}
+
+#[cfg(target_os = "windows")]
+fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
     // WinRT 异步枚举要求调用线程初始化 COM（设备选择 IPC 跑在 tokio
     // spawn_blocking 线程上，默认未初始化）。缺这一步会静默返回空表。
     unsafe {
@@ -118,61 +189,55 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
         );
     }
 
-    // 与小米同款：GATT 服务选择器按 ATVV 服务 UUID 枚举（真机验证：
-    // 2026-12-04 AEP 协议选择器在此机返回空表，GATT 服务选择器有效，
-    // 且设备树上确认存在 ATVV 服务节点）。
-    let selector = GattDeviceService::GetDeviceSelectorFromUuid(GUID::from_u128(
-        crate::bridges::g9n9n::voice::ATVV_SERVICE_UUID,
-    ))
-    .map_err(|e| format!("GetDeviceSelectorFromUuid 失败: {e}"))?;
+    // 双选择器枚举：ATVV（语音）+ HID 0x1812（按键）各取 AQS 接口 Id，
+    // monitor 会话用 FromIdAsync 打开服务（走配对设备接口 Id，避开系统
+    // HID 客户端占用——真机 2026-12-04 实证：设备对象服务发现路径对
+    // HID/ATVV 特征发现返回 AccessDenied，小米 FromIdAsync 路径同机有效）。
+    let atvv_rows = enumerate_service_interfaces(crate::bridges::g9n9n::voice::ATVV_SERVICE_UUID)?;
+    let hid_rows = enumerate_service_interfaces(crate::bridges::g9n9n::hid::HID_SERVICE)?;
 
-    let collection = DeviceInformation::FindAllAsyncAqsFilter(&selector)
-        .map_err(|e| format!("FindAllAsyncAqsFilter 失败: {e}"))?
-        .get()
-        .map_err(|e| format!("枚举 GATT 接口失败: {e}"))?;
-
-    let size = collection.Size().map_err(|e| format!("Size 失败: {e}"))?;
-    let mut candidates: Vec<G9N9NCandidate> = Vec::new();
-    // 被识别规则筛掉的候选：识别规则唯一未知量是 Windows 侧设备名，
-    // 过滤为空时把清单写进日志，一轮即可定稿规则。
     let mut unmatched: Vec<String> = Vec::new();
-    // 识别命中但 MAC 提取失败的候选（静默丢弃路径，补日志留痕）。
     let mut mac_failed: Vec<String> = Vec::new();
+    // key = 归一化 MAC 地址；同一设备两个选择器各产出一条记录，按地址合并
+    let mut by_address: std::collections::HashMap<String, G9N9NCandidate> =
+        std::collections::HashMap::new();
 
-    for i in 0..size {
-        let info = collection
-            .GetAt(i)
-            .map_err(|e| format!("GetAt({i}) 失败: {e}"))?;
-        let name = info.Name().map(|n| n.to_string()).unwrap_or_default();
-        let id = info.Id().map(|n| n.to_string()).unwrap_or_default();
-        let signal = g9n9n_signal_from_interface(&name, &id);
-        if !is_g9n9n_candidate(&signal) {
-            unmatched.push(format!("{name} [{id}]"));
-            continue;
-        }
-        if let Some(mac) = crate::bridges::xiaomi::connect::regex_lite_find_mac(&id.to_lowercase())
+    for (name, id) in &atvv_rows {
+        if let Some((address, address_u64)) = validated_row(name, id, &mut unmatched, &mut mac_failed)
         {
-            if let Ok(address) = crate::bridges::xiaomi::connect::normalize_bluetooth_address(&mac)
-            {
-                if let Ok(address_u64) = crate::bridges::xiaomi::connect::address_to_u64(&address) {
-                    // 同一设备可能枚举出多条记录，按地址去重
-                    if !candidates.iter().any(|c| c.address == address) {
-                        candidates.push(G9N9NCandidate {
-                            name: name.trim().to_string(),
-                            address,
-                            address_u64,
-                        });
-                    }
-                    continue;
-                }
-            }
+            by_address
+                .entry(address.clone())
+                .and_modify(|c| c.atvv_interface_id = id.clone())
+                .or_insert_with(move || G9N9NCandidate {
+                    name: name.trim().to_string(),
+                    address,
+                    address_u64,
+                    atvv_interface_id: id.clone(),
+                    hid_interface_id: String::new(),
+                });
         }
-        mac_failed.push(format!("{name} [{id}]"));
     }
+    for (name, id) in &hid_rows {
+        if let Some((address, address_u64)) = validated_row(name, id, &mut unmatched, &mut mac_failed)
+        {
+            by_address
+                .entry(address.clone())
+                .and_modify(|c| c.hid_interface_id = id.clone())
+                .or_insert_with(move || G9N9NCandidate {
+                    name: name.trim().to_string(),
+                    address,
+                    address_u64,
+                    atvv_interface_id: String::new(),
+                    hid_interface_id: id.clone(),
+                });
+        }
+    }
+
+    let mut candidates: Vec<G9N9NCandidate> = by_address.into_values().collect();
     candidates.sort_by(|a, b| a.address.cmp(&b.address));
     if candidates.is_empty() && !unmatched.is_empty() {
         log::warn!(
-            "G9N9N 识别规则未匹配任何候选；暴露 ATVV 服务的设备清单（名称 [接口 Id]）：{}",
+            "G9N9N 识别规则未匹配任何候选；暴露 ATVV/HID 服务的设备清单（名称 [接口 Id]）：{}",
             unmatched.join(" ; ")
         );
     }
@@ -244,6 +309,8 @@ fn windows_discover_and_connect(
                     name: "G9N9N".into(),
                     address,
                     address_u64,
+                    atvv_interface_id: String::new(),
+                    hid_interface_id: String::new(),
                 })
             })
     } else if candidates.len() == 1 {
@@ -299,7 +366,17 @@ fn windows_open(candidate: &G9N9NCandidate) -> Result<G9N9NConnection, String> {
         },
         address: candidate.address.clone(),
         address_u64: candidate.address_u64,
+        atvv_interface_id: candidate.atvv_interface_id.clone(),
+        hid_interface_id: candidate.hid_interface_id.clone(),
     })
+}
+
+/// HID 按键订阅结果：订阅失败不拆会话（保留连接等待），UI 明示原因。
+#[cfg(target_os = "windows")]
+enum SubscribeOutcome {
+    Subscribed,
+    ServiceMissing,
+    Failed(String),
 }
 
 #[cfg(target_os = "windows")]
@@ -369,32 +446,45 @@ fn windows_monitor_connection(
         .map_err(|e| format!("ConnectionStatusChanged: {e}"))?;
 
     // T3：HID over GATT notify 按键订阅（事件驱动，无轮询）。
-    // 订阅失败不拆会话：保留连接等待（真机 AccessDenied 兜底另行决策），
-    // 只提示用户；GATT 服务发现失败才视为链路问题返回 Err 触发重连。
+    // FromIdAsync 打开服务（走配对设备接口 Id，避开系统 HID 客户端占用）；
+    // 接口 Id 缺失（配置地址直连兜底）时退回设备服务发现路径。
+    // 订阅失败不拆会话：保留连接等待，只提示用户；GATT 服务发现失败才视为链路问题返回 Err 触发重连。
     let session = std::sync::Arc::new(hid::ButtonSession::new());
     let mut tokens = Vec::new();
-    match hid::find_hid_service(&device) {
-        Ok(Some(service)) => match hid::subscribe_hid_over_gatt(&app, &service, &session) {
+    let hid_outcome = if conn.hid_interface_id.is_empty() {
+        match hid::find_hid_service(&device) {
+            Ok(Some(service)) => match hid::subscribe_hid_over_gatt(&app, &service, &session) {
+                Ok(t) => {
+                    tokens = t;
+                    SubscribeOutcome::Subscribed
+                }
+                Err(e) => SubscribeOutcome::Failed(e),
+            },
+            Ok(None) => SubscribeOutcome::ServiceMissing,
+            Err(e) => {
+                let _ = device.RemoveConnectionStatusChanged(conn_token);
+                return Err(format!("G9N9N GATT 服务发现失败: {e}"));
+            }
+        }
+    } else {
+        match hid::subscribe_hid_over_gatt_from_id(&app, &conn.hid_interface_id, &session) {
             Ok(t) => {
                 tokens = t;
-                if let Some(a) = app.as_ref() {
-                    crate::bridges::xiaomi::key_log::emit_message(
-                        a,
-                        "G9N9N HID 按键已订阅（notify）",
-                    );
-                }
+                SubscribeOutcome::Subscribed
             }
-            Err(e) => {
-                log::warn!("G9N9N HID subscribe failed: {e}");
-                if let Some(a) = app.as_ref() {
-                    crate::bridges::xiaomi::key_log::emit_message(
-                        a,
-                        &format!("G9N9N HID 按键订阅失败: {e}"),
-                    );
-                }
+            Err(e) => SubscribeOutcome::Failed(e),
+        }
+    };
+    match hid_outcome {
+        SubscribeOutcome::Subscribed => {
+            if let Some(a) = app.as_ref() {
+                crate::bridges::xiaomi::key_log::emit_message(
+                    a,
+                    "G9N9N HID 按键已订阅（notify）",
+                );
             }
-        },
-        Ok(None) => {
+        }
+        SubscribeOutcome::ServiceMissing => {
             log::warn!("G9N9N HID service 0x1812 not found");
             if let Some(a) = app.as_ref() {
                 crate::bridges::xiaomi::key_log::emit_message(
@@ -403,16 +493,21 @@ fn windows_monitor_connection(
                 );
             }
         }
-        Err(e) => {
-            let _ = device.RemoveConnectionStatusChanged(conn_token);
-            return Err(format!("G9N9N GATT 服务发现失败: {e}"));
+        SubscribeOutcome::Failed(e) => {
+            log::warn!("G9N9N HID subscribe failed: {e}");
+            if let Some(a) = app.as_ref() {
+                crate::bridges::xiaomi::key_log::emit_message(
+                    a,
+                    &format!("G9N9N HID 按键订阅失败: {e}"),
+                );
+            }
         }
     }
 
-    // T4 接线：ATVV 语音会话（Control/Audio notify 事件驱动状态机）。
-    // 失败不拆会话：按键与电量仍可用，仅语音不可用。
+    // T4 接线：ATVV 语音会话（FromIdAsync 打开服务 + Control/Audio notify
+    // 事件驱动状态机）。失败不拆会话：按键与电量仍可用，仅语音不可用。
     if let Some(a) = app.as_ref() {
-        match crate::bridges::g9n9n::voice::start_voice_session(a, &device) {
+        match crate::bridges::g9n9n::voice::start_voice_session(a, &conn.atvv_interface_id) {
             Ok(true) => {
                 crate::bridges::xiaomi::key_log::emit_message(a, "G9N9N ATVV 语音通道已订阅");
             }

@@ -20,8 +20,8 @@ use parking_lot::Mutex;
 use std::sync::Arc;
 use tauri::AppHandle;
 
-/// HID over GATT 服务 / 特征 UUID（与小米 input_session 常量集一致）
-const HID_SERVICE: u128 = 0x00001812_0000_1000_8000_00805f9b34fb;
+/// HID over GATT 服务 UUID（与小米 input_session 常量集一致）
+pub(crate) const HID_SERVICE: u128 = 0x00001812_0000_1000_8000_00805f9b34fb;
 const HID_REPORT: u128 = 0x00002a4d_0000_1000_8000_00805f9b34fb;
 const HID_CONTROL_POINT: u128 = 0x00002a4c_0000_1000_8000_00805f9b34fb;
 const HID_PROTOCOL_MODE: u128 = 0x00002a4e_0000_1000_8000_00805f9b34fb;
@@ -149,6 +149,47 @@ pub fn find_hid_service(
     Ok(None)
 }
 
+/// FromIdAsync 打开 HID 服务（走配对设备 AQS 接口 Id，与小米
+/// `subscribe_atvv_from_interface` 同款路径）：避开系统 HID 客户端占用
+/// （真机 2026-12-04：设备对象服务发现路径对 HID 特征发现返回 AccessDenied）。
+/// 打开成功后委托 [`subscribe_hid_over_gatt`] 完成特征订阅。
+#[cfg(target_os = "windows")]
+pub fn subscribe_hid_over_gatt_from_id(
+    app: &Option<AppHandle>,
+    interface_id: &str,
+    session: &Arc<ButtonSession>,
+) -> Result<
+    Vec<(
+        windows::Devices::Bluetooth::GenericAttributeProfile::GattCharacteristic,
+        windows::Foundation::EventRegistrationToken,
+    )>,
+    String,
+> {
+    use windows::core::HSTRING;
+    use windows::Devices::Bluetooth::GenericAttributeProfile::{GattDeviceService, GattSharingMode};
+
+    let id = HSTRING::from(interface_id);
+    let service = GattDeviceService::FromIdAsync(&id)
+        .map_err(|e| format!("HID FromIdAsync 失败: {e}"))?
+        .get()
+        .map_err(|e| format!("HID FromId get 失败: {e}"))?;
+
+    // SharedReadOnly 优先（绝不 SharedReadAndWrite 抢占 Microsoft HID），
+    // 失败放宽 SharedReadAndWrite 再试一次
+    if let Err(e) = service
+        .OpenAsync(GattSharingMode::SharedReadOnly)
+        .and_then(|op| op.get())
+    {
+        log::warn!("G9N9N HID SharedReadOnly 打开失败: {e}，尝试 SharedReadAndWrite");
+        service
+            .OpenAsync(GattSharingMode::SharedReadAndWrite)
+            .and_then(|op| op.get())
+            .map_err(|e| format!("HID 服务打开失败: {e}"))?;
+    }
+
+    subscribe_hid_over_gatt(app, &service, session)
+}
+
 #[cfg(target_os = "windows")]
 pub fn subscribe_hid_over_gatt(
     app: &Option<AppHandle>,
@@ -169,6 +210,7 @@ pub fn subscribe_hid_over_gatt(
     };
     use windows::Foundation::TypedEventHandler;
     use windows::Storage::Streams::DataReader;
+    use crate::bridges::xiaomi::input_session::describe_gatt_comm_status;
 
     // 对齐小米：只用 SharedReadOnly；SharedReadAndWrite 会抢占 Microsoft HID
     if let Err(e) = hid
@@ -184,15 +226,26 @@ pub fn subscribe_hid_over_gatt(
     let chars_result = match op.get() {
         Ok(r) if r.Status().ok() == Some(GattCommunicationStatus::Success) => r,
         Ok(r) => {
-            // Uncached 失败（真机 AccessDenied 优先例）时再试缓存枚举
+            // Uncached 失败（真机 AccessDenied 优先例）时再试缓存枚举；
+            // cached 结果同样要检查状态（旧代码忽略它，误报「未找到 Report 特征」）
             log::warn!(
                 "G9N9N HID GetCharacteristics uncached status={:?}, retry cached",
                 r.Status()
             );
-            hid.GetCharacteristicsWithCacheModeAsync(BluetoothCacheMode::Cached)
+            let cached = hid
+                .GetCharacteristicsWithCacheModeAsync(BluetoothCacheMode::Cached)
                 .map_err(|e| format!("GetCharacteristics(cached) 失败: {e}"))?
                 .get()
-                .map_err(|e| format!("GetCharacteristics(cached) get 失败: {e}"))?
+                .map_err(|e| format!("GetCharacteristics(cached) get 失败: {e}"))?;
+            match cached.Status().ok() {
+                Some(GattCommunicationStatus::Success) => cached,
+                other => {
+                    return Err(format!(
+                        "GetCharacteristics(cached) 状态异常: {:?}",
+                        describe_gatt_comm_status(other)
+                    ));
+                }
+            }
         }
         Err(e) => return Err(format!("GetCharacteristics get 失败: {e}")),
     };

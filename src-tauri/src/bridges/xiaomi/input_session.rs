@@ -1140,7 +1140,7 @@ fn log_atvv_fail(path: &str, reason: &AtvvFailReason, attempt: u32) {
 }
 
 #[cfg(target_os = "windows")]
-fn describe_gatt_comm_status(
+pub(crate) fn describe_gatt_comm_status(
     status: Option<windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus>,
 ) -> &'static str {
     use windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus;
