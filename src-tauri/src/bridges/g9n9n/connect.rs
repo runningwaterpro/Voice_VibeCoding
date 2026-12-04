@@ -212,7 +212,8 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
         std::collections::HashMap::new();
 
     for (name, id) in &atvv_rows {
-        if let Some((address, address_u64)) = validated_row(name, id, &mut unmatched, &mut mac_failed)
+        if let Some((address, address_u64)) =
+            validated_row(name, id, &mut unmatched, &mut mac_failed)
         {
             by_address
                 .entry(address.clone())
@@ -228,7 +229,8 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
         }
     }
     for (name, id) in &hid_rows {
-        if let Some((address, address_u64)) = validated_row(name, id, &mut unmatched, &mut mac_failed)
+        if let Some((address, address_u64)) =
+            validated_row(name, id, &mut unmatched, &mut mac_failed)
         {
             by_address
                 .entry(address.clone())
@@ -244,7 +246,8 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
         }
     }
     for (name, id) in &battery_rows {
-        if let Some((address, address_u64)) = validated_row(name, id, &mut unmatched, &mut mac_failed)
+        if let Some((address, address_u64)) =
+            validated_row(name, id, &mut unmatched, &mut mac_failed)
         {
             by_address
                 .entry(address.clone())
@@ -582,7 +585,9 @@ fn windows_monitor_connection(
     if app.is_some() {
         if conn.battery_interface_id.is_empty() {
             subscribe_battery_from_device(app.clone(), &device, &mut tokens);
-        } else if let Err(e) = subscribe_battery_from_id(app.clone(), &conn.battery_interface_id, &mut tokens) {
+        } else if let Err(e) =
+            subscribe_battery_from_id(app.clone(), &conn.battery_interface_id, &mut tokens)
+        {
             log::warn!("G9N9N BATTERY FromIdAsync 失败: {e}，退回设备服务发现");
             subscribe_battery_from_device(app.clone(), &device, &mut tokens);
         }
