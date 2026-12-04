@@ -412,7 +412,9 @@ pub(crate) fn open_gatt_service_from_id(
     label: &str,
 ) -> Result<windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService, String> {
     use windows::core::HSTRING;
-    use windows::Devices::Bluetooth::GenericAttributeProfile::{GattDeviceService, GattSharingMode};
+    use windows::Devices::Bluetooth::GenericAttributeProfile::{
+        GattDeviceService, GattSharingMode,
+    };
 
     let id = HSTRING::from(interface_id);
     let service = GattDeviceService::FromIdAsync(&id)
