@@ -188,6 +188,7 @@ mod imp {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
     use tauri::{AppHandle, Emitter, Manager};
+    use windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService;
 
     /// ATVV Control/Audio 订阅成功标志（ipc current_voice_snapshot 按活跃设备消费）。
     static VOICE_CHANNEL_READY: AtomicBool = AtomicBool::new(false);
@@ -456,9 +457,7 @@ mod imp {
     ) -> Result<GattDeviceService, String> {
         use windows::core::GUID;
         use windows::Devices::Bluetooth::BluetoothCacheMode;
-        use windows::Devices::Bluetooth::GenericAttributeProfile::{
-            GattCommunicationStatus, GattDeviceService,
-        };
+        use windows::Devices::Bluetooth::GenericAttributeProfile::GattCommunicationStatus;
 
         let services_result = device
             .GetGattServicesWithCacheModeAsync(BluetoothCacheMode::Uncached)

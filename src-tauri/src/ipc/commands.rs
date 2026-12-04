@@ -745,7 +745,7 @@ fn g9n9n_voice_snapshot(app: &AppHandle) -> VoiceSnapshot {
         (
             VoicePhase::Recovering,
             "voice_channel_missing",
-            detail,
+            detail.as_str(),
             PrimaryAction::Retry,
         )
     } else {
@@ -758,6 +758,7 @@ fn g9n9n_voice_snapshot(app: &AppHandle) -> VoiceSnapshot {
     };
     VoiceSnapshot {
         generation: 0,
+        worker_alive,
         // 调用方 current_voice_snapshot 已按 G9N9N Connected 分流至此，
         // device_connected 恒 true；若将来有别的调用方，需改为实况查询。
         device_connected: true,

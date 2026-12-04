@@ -373,7 +373,7 @@ fn windows_open(candidate: &G9N9NCandidate) -> Result<G9N9NConnection, String> {
     let device = BluetoothLEDevice::FromBluetoothAddressAsync(candidate.address_u64)
         .map_err(|e| format!("FromBluetoothAddressAsync 失败: {e}"))?
         .get()
-        .map_err(|e| {
+        .map_err(|_| {
             format!(
                 "打开 BLE 设备失败: {}（请确认 Windows 已配对，且遥控器在范围内并已唤醒）",
                 candidate.address
