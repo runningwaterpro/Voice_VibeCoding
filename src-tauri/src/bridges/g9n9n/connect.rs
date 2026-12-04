@@ -410,10 +410,7 @@ fn windows_open(candidate: &G9N9NCandidate) -> Result<G9N9NConnection, String> {
 pub(crate) fn open_gatt_service_from_id(
     interface_id: &str,
     label: &str,
-) -> Result<
-    windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService,
-    String,
-> {
+) -> Result<windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService, String> {
     use windows::core::HSTRING;
     use windows::Devices::Bluetooth::GenericAttributeProfile::{GattDeviceService, GattSharingMode};
 
@@ -543,10 +540,7 @@ fn windows_monitor_connection(
     match hid_outcome {
         SubscribeOutcome::Subscribed => {
             if let Some(a) = app.as_ref() {
-                crate::bridges::xiaomi::key_log::emit_message(
-                    a,
-                    "G9N9N HID 按键已订阅（notify）",
-                );
+                crate::bridges::xiaomi::key_log::emit_message(a, "G9N9N HID 按键已订阅（notify）");
             }
         }
         SubscribeOutcome::ServiceMissing => {
@@ -572,7 +566,8 @@ fn windows_monitor_connection(
     // T4 接线：ATVV 语音会话（FromIdAsync 打开服务 + Control/Audio notify
     // 事件驱动状态机）。失败不拆会话：按键与电量仍可用，仅语音不可用。
     if let Some(a) = app.as_ref() {
-        match crate::bridges::g9n9n::voice::start_voice_session(a, &device, &conn.atvv_interface_id) {
+        match crate::bridges::g9n9n::voice::start_voice_session(a, &device, &conn.atvv_interface_id)
+        {
             Ok(()) => {
                 crate::bridges::xiaomi::key_log::emit_message(a, "G9N9N ATVV 语音通道已订阅");
             }
@@ -848,12 +843,7 @@ fn subscribe_battery_core(
 }
 
 #[cfg(not(target_os = "windows"))]
-fn subscribe_battery_from_id(
-    _app: Option<AppHandle>,
-    _interface_id: &str,
-    _tokens: &mut Vec<()>,
-) {
-}
+fn subscribe_battery_from_id(_app: Option<AppHandle>, _interface_id: &str, _tokens: &mut Vec<()>) {}
 
 /// GATT 服务发现（Uncached 失败回退 Cached），返回首个成功结果。
 /// 与小米 input_session 的 GetGattServicesWithCacheModeAsync 用法同款。

@@ -182,6 +182,7 @@ pub fn subscribe_hid_over_gatt(
     )>,
     String,
 > {
+    use crate::bridges::xiaomi::input_session::describe_gatt_comm_status;
     use windows::Devices::Bluetooth::BluetoothCacheMode;
     use windows::Devices::Bluetooth::GenericAttributeProfile::{
         GattCharacteristic, GattCharacteristicProperties,
@@ -190,7 +191,6 @@ pub fn subscribe_hid_over_gatt(
     };
     use windows::Foundation::TypedEventHandler;
     use windows::Storage::Streams::DataReader;
-    use crate::bridges::xiaomi::input_session::describe_gatt_comm_status;
 
     // 对齐小米：只用 SharedReadOnly；SharedReadAndWrite 会抢占 Microsoft HID
     if let Err(e) = hid

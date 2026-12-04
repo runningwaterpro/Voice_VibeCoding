@@ -795,7 +795,7 @@ mod imp {
 }
 
 #[cfg(target_os = "windows")]
-pub use imp::{start_voice_session, stop_voice_session, voice_channel_ready, last_voice_error};
+pub use imp::{last_voice_error, start_voice_session, stop_voice_session, voice_channel_ready};
 
 #[cfg(not(target_os = "windows"))]
 pub fn start_voice_session(_app: &tauri::AppHandle, _atvv_interface_id: &str) -> Result<(), String> {
