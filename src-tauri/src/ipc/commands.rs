@@ -720,39 +720,37 @@ fn g9n9n_voice_snapshot(app: &AppHandle) -> VoiceSnapshot {
     let audio_ready = crate::audio::vb_cable::voice_env_status().ready
         && crate::audio::pcm_router::audio_router_ready();
     let voice_ready = worker_alive && voice_channel && audio_ready;
-    let (phase, status_code, detail, primary_action) = if voice_ready {
-        (
-            VoicePhase::Ready,
-            "ready",
-            "语音环境已就绪",
-            PrimaryAction::None,
-        )
+    // detail 单一 owner（String）：失败分支拼接 last_voice_error 真实原因，
+    // 避免局部 String 借用逃逸（票 T11 验收项）。
+    let mut detail = String::new();
+    let (phase, status_code, primary_action) = if voice_ready {
+        detail = "语音环境已就绪".into();
+        (VoicePhase::Ready, "ready", PrimaryAction::None)
     } else if !worker_alive {
+        detail = "桥接未运行".into();
         (
             VoicePhase::Recovering,
             "bridge_down",
-            "桥接未运行",
             PrimaryAction::RestartBridge,
         )
     } else if !voice_channel {
-        // 订阅失败原因透出 UI（票 T11 验收项）：start_voice_session
-        // 失败时 last_voice_error 留痕真实原因（AccessDenied 等）。
+        // 订阅失败原因透出 UI：start_voice_session 失败时
+        // last_voice_error 留痕真实原因（AccessDenied 等）。
         let base = "G9N9N ATVV 语音通道尚未就绪";
-        let detail = match crate::bridges::g9n9n::voice::last_voice_error() {
+        detail = match crate::bridges::g9n9n::voice::last_voice_error() {
             Some(err) => format!("{base}: {err}"),
             None => base.to_string(),
         };
         (
             VoicePhase::Recovering,
             "voice_channel_missing",
-            detail.as_str(),
             PrimaryAction::Retry,
         )
     } else {
+        detail = "音频路由尚未就绪".into();
         (
             VoicePhase::Recovering,
             "audio_missing",
-            "音频路由尚未就绪",
             PrimaryAction::RepairAudio,
         )
     };
