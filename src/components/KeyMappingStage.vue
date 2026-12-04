@@ -11,6 +11,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { DeviceConfig, KeyAction } from "../types";
 import RemoteHotspot from "./RemoteHotspot.vue";
+import RemoteSchematic from "./RemoteSchematic.vue";
+import type { RemoteLayout } from "./remoteSchematic";
 import RemoteKeyIcon from "./RemoteKeyIcon.vue";
 import VoiceShortcutComposer from "./VoiceShortcutComposer.vue";
 import { MEDIA_PICK_KEYS, vkDisplayName } from "../utils/vkDisplay";
@@ -23,6 +25,8 @@ const props = defineProps<{
   /** 按键分组（数据驱动）：默认小米清单，G9N9N 等新设备传自己的分组 */
   leftIds?: string[];
   rightIds?: string[];
+  /** 非小米遥控器布局：有值时渲染 RemoteSchematic（G9N9N 等），否则渲染 RemoteHotspot（小米） */
+  remoteLayout?: RemoteLayout | null;
 }>();
 
 const DEFAULT_LEFT_IDS = [
@@ -107,7 +111,7 @@ function applyManualShortcut(keys: number[]) {
 }
 
 const stageRef = ref<HTMLElement | null>(null);
-const remoteRef = ref<InstanceType<typeof RemoteHotspot> | null>(null);
+const remoteRef = ref<InstanceType<typeof RemoteHotspot> | InstanceType<typeof RemoteSchematic> | null>(null);
 const cardRefs = ref<Record<string, HTMLElement | null>>({});
 
 const linePath = ref("");
@@ -811,7 +815,17 @@ onUnmounted(() => {
       </aside>
 
       <div class="center-stage">
+        <RemoteSchematic
+          v-if="remoteLayout"
+          ref="remoteRef"
+          :layout="remoteLayout"
+          :selected-id="selectedId"
+          :hover-id="pressedId || hoverId"
+          @select="selectButton"
+          @hover="onRemoteHover"
+        />
         <RemoteHotspot
+          v-else
           ref="remoteRef"
           :selected-id="selectedId"
           :hover-id="pressedId || hoverId"

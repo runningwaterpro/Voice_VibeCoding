@@ -1,20 +1,16 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from "vue";
-import { useRouter } from "vue-router";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useBridgeStore } from "../stores/bridge";
 import { useConfigStore } from "../stores/config";
-import RemoteSchematic from "../components/RemoteSchematic.vue";
 import KeyMappingStage from "../components/KeyMappingStage.vue";
 import { G9N9N_LAYOUT } from "../components/g9n9nLayout";
 import type { BridgeType, DeviceConfig } from "../types";
 
-const router = useRouter();
 const bridge = useBridgeStore();
 const configStore = useConfigStore();
 const type: BridgeType = "g9n9n";
 
-const device = computed(() => bridge.devices[type]);
 const config = computed(() => configStore.configs[type]);
 const configLoadState = computed(() => configStore.loadStates[type]);
 
@@ -41,9 +37,6 @@ const RIGHT_KEYS = [
   "custom",
   "input",
 ];
-
-const selectedId = ref<string | null>(null);
-const hoverId = ref<string | null>(null);
 
 // 实体键脉冲：T3 复用小米发射管道（xiaomi-key 事件），与小米页同款同步高亮
 const pressPulse = ref<{ id: string; seq: number; phase: "down" | "up" } | null>(null);
@@ -79,68 +72,15 @@ async function saveG9n9nConfig(cfg: DeviceConfig): Promise<boolean> {
 function retryLoadConfig() {
   void configStore.loadConfig(type);
 }
-
-function onSchematicSelect(id: string) {
-  selectedId.value = selectedId.value === id ? null : id;
-}
-
-function onSchematicHover(id: string | null) {
-  hoverId.value = id;
-}
-
-function toggleConnection() {
-  if (device.value.status === "Connected") {
-    bridge.stopBridge(type);
-  } else {
-    bridge.startBridge(type);
-  }
-}
 </script>
 
 <template>
   <div class="page">
     <header class="page-header">
-      <div class="header-left">
-        <button class="btn btn-secondary" type="button" @click="router.push('/')">
-          ← 返回
-        </button>
-        <h2>G9N9N 遥控器</h2>
-      </div>
+      <h2>G9N9N 遥控器</h2>
     </header>
 
     <div class="page-body">
-      <section class="card">
-        <div class="device-line">
-          <span class="device-state">状态：{{ bridge.statusLabel(device.status) }}</span>
-          <button
-            class="btn btn-secondary"
-            type="button"
-            :disabled="bridge.loading[type]"
-            @click="toggleConnection"
-          >
-            {{ device.status === "Connected" ? "断开" : "连接" }}
-          </button>
-          <span v-if="device.device_name" class="device-name">
-            名称：{{ device.device_name }}
-          </span>
-          <span v-else class="device-name device-name-empty">名称：—</span>
-        </div>
-      </section>
-
-      <section class="card">
-        <h3 class="card-title">按键示意</h3>
-        <div class="schematic-wrap">
-          <RemoteSchematic
-            :layout="G9N9N_LAYOUT"
-            :selected-id="selectedId"
-            :hover-id="hoverId"
-            @select="onSchematicSelect"
-            @hover="onSchematicHover"
-          />
-        </div>
-        <p class="schematic-hint">示意按 G9N9N 实物比例排布，点击按键可高亮。</p>
-      </section>
-
       <section v-if="configLoadState === 'loading'" class="card">
         <p class="mapping-placeholder-text">正在加载按键映射…</p>
       </section>
@@ -156,13 +96,13 @@ function toggleConnection() {
       </section>
 
       <section v-else-if="config" class="card">
-        <h3 class="card-title">按键映射</h3>
         <KeyMappingStage
           :config="config"
           :persist-config="saveG9n9nConfig"
           :press-pulse="pressPulse"
           :left-ids="LEFT_KEYS"
           :right-ids="RIGHT_KEYS"
+          :remote-layout="G9N9N_LAYOUT"
         />
       </section>
     </div>
@@ -187,13 +127,6 @@ function toggleConnection() {
   font-size: 20px;
   font-weight: 600;
 }
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-  flex: 1;
-}
 .page-body {
   display: flex;
   flex-direction: column;
@@ -205,39 +138,6 @@ function toggleConnection() {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: 16px;
-}
-.card-title {
-  margin: 0 0 12px;
-  font-size: 15px;
-  font-weight: 600;
-}
-.device-line {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-  font-size: 13px;
-  color: var(--text);
-}
-.device-state {
-  font-weight: 500;
-}
-.device-name {
-  color: var(--text-secondary);
-}
-.device-name-empty {
-  opacity: 0.6;
-}
-.schematic-wrap {
-  display: flex;
-  justify-content: center;
-  padding: 8px 0 4px;
-}
-.schematic-hint {
-  margin: 10px 0 0;
-  font-size: 12px;
-  color: var(--text-secondary);
-  text-align: center;
 }
 .mapping-placeholder-text,
 .mapping-error-text {
