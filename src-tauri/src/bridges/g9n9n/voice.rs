@@ -201,7 +201,8 @@ mod imp {
     /// 语音键按键映射优先：用户配置了 mic→键映射时注入键并返回 true（跳过语音会话）。
     /// 未配置时返回 false，由调用方回退到 ATVV 语音会话。
     fn handle_mic_key_mapping(app: &AppHandle) -> bool {
-        let Some(config) = crate::bridges::xiaomi::key_mapping::load_device_config(app, "g9n9n") else {
+        let Some(config) = crate::bridges::xiaomi::key_mapping::load_device_config(app, "g9n9n")
+        else {
             return false;
         };
         let vks = crate::bridges::xiaomi::key_mapping::resolve_voice_hotkey(&config);
