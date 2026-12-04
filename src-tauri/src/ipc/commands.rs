@@ -304,6 +304,7 @@ fn g9n9n_reconnect_loop(
             connection.name,
             connection.address
         );
+        crate::ipc::tray::sync_runtime_icons(&app, crate::ipc::tray::TrayIconKind::Init);
 
         let _ =
             crate::bridges::g9n9n::connect::monitor_connection(&connection, Arc::clone(&runtime));
@@ -312,6 +313,7 @@ fn g9n9n_reconnect_loop(
             if let Some(state) = app.try_state::<BridgeState>() {
                 state.update_status(BridgeType::G9N9N, BridgeStatus::Disconnected);
             }
+            crate::ipc::tray::sync_runtime_icons(&app, crate::ipc::tray::TrayIconKind::Init);
             break;
         }
         if let Some(state) = app.try_state::<BridgeState>() {
@@ -754,6 +756,13 @@ fn g9n9n_voice_snapshot(app: &AppHandle) -> VoiceSnapshot {
             PrimaryAction::RepairAudio,
         )
     };
+    // 托盘图标：G9N9N 语音就绪时蓝，未就绪时橙（ Init ）。
+    if voice_ready {
+        crate::ipc::tray::sync_runtime_icons(app, crate::ipc::tray::TrayIconKind::Ready);
+    } else {
+        crate::ipc::tray::sync_runtime_icons(app, crate::ipc::tray::TrayIconKind::Init);
+    }
+
     VoiceSnapshot {
         generation: 0,
         worker_alive,

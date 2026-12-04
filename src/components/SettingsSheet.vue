@@ -33,7 +33,7 @@ function onSwitching() {
       <header class="settings-head">
         <h2 id="setTitle">设置</h2>
         <div v-if="switching" class="switching-indicator">
-          <span class="switching-spinner"></span>
+          <div class="switching-track"><div class="switching-bar"></div></div>
           <span>正在切换遥控器…</span>
         </div>
       </header>
@@ -130,7 +130,7 @@ function onSwitching() {
   to { opacity: 1; transform: scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .settings-backdrop, .settings-sheet, .switch, .switch-knob, .settings-btn, .switching-spinner {
+  .settings-backdrop, .settings-sheet, .switch, .switch-knob, .settings-btn, .switching-bar {
     animation: none !important;
     transition: none !important;
     transform: none !important;
@@ -148,22 +148,29 @@ function onSwitching() {
   font-weight: 600;
 }
 .switching-indicator {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 12px;
   color: var(--text-secondary);
 }
-.switching-spinner {
-  width: 12px;
-  height: 12px;
-  border: 2px solid var(--border);
-  border-top-color: var(--primary, #4db6a4);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
+.switching-track {
+  width: 60px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+  overflow: hidden;
 }
-@keyframes spin {
-  to { transform: rotate(360deg); }
+.switching-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #4db6a4, #3a9a8a);
+  animation: switching-progress 1.2s ease-in-out infinite;
+}
+@keyframes switching-progress {
+  0% { width: 0; }
+  50% { width: 100%; }
+  100% { width: 0; }
 }
 .setting-row {
   display: flex;

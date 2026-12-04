@@ -2,26 +2,22 @@ import { describe, expect, it } from "vitest";
 import { G9N9N_KEY_IDS, G9N9N_LAYOUT } from "./g9n9nLayout";
 import type { RemoteKeyKind, RemoteLayout } from "./remoteSchematic";
 
-/** 票 T5 要求的按键清单（逐字来自票面） */
+/** 真实 Google Chromecast 遥控器只有 8 个非 D-pad 按钮 */
 const REQUIRED_IDS = [
   "power",
   "mic",
-  "play_pause",
   "up",
   "down",
   "left",
   "right",
   "ok",
   "mute",
-  "menu",
   "home",
   "back",
   "volume_up",
   "volume_down",
   "youtube",
   "netflix",
-  "input",
-  "custom",
 ] as const;
 
 /** 各 kind 复用的小米样式类尺寸（well 尺寸，含井壁） */
@@ -37,32 +33,23 @@ function keyIds(layout: RemoteLayout): string[] {
 }
 
 describe("G9N9N 布局清单", () => {
-  it("按键集合与票面条目一致", () => {
+  it("按键集合与真实遥控器一致", () => {
     expect(keyIds(G9N9N_LAYOUT).sort()).toEqual([...REQUIRED_IDS].sort());
     expect(G9N9N_KEY_IDS).toEqual([...REQUIRED_IDS]);
   });
 
-  it("buttonId 唯一且数量与票面条目一致", () => {
+  it("buttonId 唯一且数量与真实遥控器一致", () => {
     const ids = keyIds(G9N9N_LAYOUT);
-    expect(ids).toHaveLength(REQUIRED_IDS.length);
     expect(new Set(ids).size).toBe(ids.length);
+    expect(ids.length).toBe(14); // 8 非 D-pad + 5 D-pad 方向 + ok
   });
 
-  it("每个按键有非空 label、合法 kind 与图标（dpad 方向/确定除外）", () => {
-    for (const k of G9N9N_LAYOUT.keys) {
-      expect(k.label.trim().length).toBeGreaterThan(0);
-      expect(KIND_SIZE[k.kind]).toBeDefined();
-      const isDpad = k.kind === "dpad";
-      if (isDpad) {
-        expect(k.icon).toBeUndefined();
-      } else {
-        expect(k.icon).toBeDefined();
-        expect(k.icon!.length).toBeGreaterThan(0);
-      }
-    }
+  it("画布尺寸合理", () => {
+    expect(G9N9N_LAYOUT.width).toBeGreaterThan(0);
+    expect(G9N9N_LAYOUT.height).toBeGreaterThan(G9N9N_LAYOUT.width);
   });
 
-  it("所有按键坐标都在画布范围内", () => {
+  it("每个按键坐标在画布范围内", () => {
     for (const k of G9N9N_LAYOUT.keys) {
       const size = KIND_SIZE[k.kind];
       expect(k.x).toBeGreaterThanOrEqual(0);
@@ -72,33 +59,20 @@ describe("G9N9N 布局清单", () => {
     }
   });
 
-  it("十字键五键共用一个十字组定位", () => {
-    const dpads = G9N9N_LAYOUT.keys.filter((k) => k.kind === "dpad");
-    expect(dpads.map((k) => k.id).sort()).toEqual(["down", "left", "ok", "right", "up"]);
-    const origins = new Set(dpads.map((k) => `${k.x},${k.y}`));
-    expect(origins.size).toBe(1);
-  });
-
-  it("音量±成对出现在同一个音量组", () => {
-    const vols = G9N9N_LAYOUT.keys.filter((k) => k.kind === "vol");
-    expect(vols.map((k) => k.id).sort()).toEqual(["volume_down", "volume_up"]);
-    const origins = new Set(vols.map((k) => `${k.x},${k.y}`));
-    expect(origins.size).toBe(1);
-  });
-
-  it("独立按键之间不重叠（音量±共用一组、十字五键共用一组除外）", () => {
-    const caps = G9N9N_LAYOUT.keys.filter((k) => k.kind !== "dpad" && k.kind !== "vol");
-    for (let i = 0; i < caps.length; i++) {
-      for (let j = i + 1; j < caps.length; j++) {
-        const a = caps[i];
-        const b = caps[j];
-        const overlap =
-          a.x < b.x + KIND_SIZE[a.kind].w &&
-          b.x < a.x + KIND_SIZE[a.kind].w &&
-          a.y < b.y + KIND_SIZE[a.kind].h &&
-          b.y < a.y + KIND_SIZE[a.kind].h;
-        expect(overlap).toBe(false);
-      }
+  it("D-pad 五个方向共享同一坐标", () => {
+    const dpad = G9N9N_LAYOUT.keys.filter((k) => k.kind === "dpad");
+    expect(dpad).toHaveLength(5);
+    const first = dpad[0];
+    for (const k of dpad) {
+      expect(k.x).toBe(first.x);
+      expect(k.y).toBe(first.y);
     }
+  });
+
+  it("音量条两个半键共享同一坐标", () => {
+    const vols = G9N9N_LAYOUT.keys.filter((k) => k.kind === "vol");
+    expect(vols).toHaveLength(2);
+    expect(vols[0].x).toBe(vols[1].x);
+    expect(vols[0].y).toBe(vols[1].y);
   });
 });

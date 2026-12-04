@@ -23,20 +23,16 @@ const LEFT_KEYS = [
   "ok",
   "back",
   "home",
-  "menu",
   "mute",
 ];
 const RIGHT_KEYS = [
   "mic",
-  "play_pause",
   "right",
   "down",
   "volume_up",
   "volume_down",
   "youtube",
   "netflix",
-  "custom",
-  "input",
 ];
 
 // 实体键脉冲：T3 复用小米发射管道（xiaomi-key 事件），与小米页同款同步高亮
@@ -64,6 +60,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   unlistenKey?.();
+  if (gainToastTimer) clearTimeout(gainToastTimer);
 });
 
 async function saveG9n9nConfig(cfg: DeviceConfig): Promise<boolean> {
@@ -84,6 +81,20 @@ const batteryText = computed(() =>
 const GAIN_MIN = -12;
 const GAIN_MAX = 30;
 const GAIN_STEP = 1;
+const gainToastVisible = ref(false);
+const gainToastMessage = ref("");
+const gainToastError = ref(false);
+let gainToastTimer: ReturnType<typeof setTimeout> | null = null;
+function showGainToast(message: string, isError = false) {
+  gainToastMessage.value = message;
+  gainToastError.value = isError;
+  gainToastVisible.value = true;
+  if (gainToastTimer) clearTimeout(gainToastTimer);
+  gainToastTimer = setTimeout(() => {
+    gainToastVisible.value = false;
+    gainToastTimer = null;
+  }, 2500);
+}
 const gainDb = computed({
   get: () => config.value?.gain_db ?? 10,
   set: (v: number | string) => {
@@ -91,7 +102,10 @@ const gainDb = computed({
     const n = typeof v === "number" ? v : Number(v);
     if (Number.isNaN(n)) return;
     config.value.gain_db = Math.min(GAIN_MAX, Math.max(GAIN_MIN, n));
-    void saveG9n9nConfig({ ...config.value });
+    void saveG9n9nConfig({ ...config.value }).then((ok) => {
+      if (ok) showGainToast("增益已保存");
+      else showGainToast("增益保存失败", true);
+    });
   },
 });
 const gainAuto = computed({
@@ -99,7 +113,10 @@ const gainAuto = computed({
   set: (v: boolean) => {
     if (!config.value) return;
     config.value.gain_auto = v;
-    void saveG9n9nConfig({ ...config.value });
+    void saveG9n9nConfig({ ...config.value }).then((ok) => {
+      if (ok) showGainToast(v ? "自动增益已开启" : "自动增益已关闭");
+      else showGainToast("增益保存失败", true);
+    });
   },
 });
 function stepGain(delta: number) {
@@ -127,7 +144,7 @@ function toggleGainAuto() {
           <span class="device-status">{{ bridge.statusLabel(device.status) }}</span>
         </div>
         <div class="gain-inline">
-          <span class="gain-label">增益</span>
+          <span class="gain-inline-label">增益</span>
           <div class="number-stepper" role="group" aria-label="增益分贝">
             <button type="button" class="stepper-btn" aria-label="减小增益" :disabled="gainAuto" @click="stepGain(-GAIN_STEP)">−</button>
             <input type="number" class="gain-input" :value="gainAuto ? 10 : gainDb" :min="GAIN_MIN" :max="GAIN_MAX" :step="GAIN_STEP" :disabled="gainAuto" />
@@ -163,6 +180,16 @@ function toggleGainAuto() {
         />
       </section>
     </div>
+
+    <Transition name="gain-toast">
+      <div
+        v-if="gainToastVisible"
+        class="gain-toast"
+        :class="{ 'gain-toast--error': gainToastError }"
+      >
+        {{ gainToastMessage }}
+      </div>
+    </Transition>
   </div>
 </template>
 
@@ -219,10 +246,14 @@ function toggleGainAuto() {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin-top: 4px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border);
 }
-.gain-label {
-  font-size: 13px;
+.gain-inline-label {
+  font-size: 12px;
   color: var(--text-secondary);
+  flex-shrink: 0;
 }
 .number-stepper {
   display: inline-flex;
@@ -244,17 +275,26 @@ function toggleGainAuto() {
   opacity: 0.4;
   cursor: not-allowed;
 }
-.gain-input {
-  width: 48px;
-  height: 28px;
-  border: none;
+.stepper-btn + .gain-input,
+.gain-input + .stepper-btn {
   border-left: 1px solid var(--border);
-  border-right: 1px solid var(--border);
-  background: var(--card-bg);
-  color: var(--text);
-  text-align: center;
+}
+.gain-input {
+  width: 56px;
+  padding: 6px 4px;
+  border: none;
+  border-radius: 0;
   font-size: 13px;
-  outline: none;
+  text-align: center;
+  background: transparent;
+  font-variant-numeric: tabular-nums;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.gain-input::-webkit-outer-spin-button,
+.gain-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
 }
 .gain-input:disabled {
   opacity: 0.5;
@@ -262,38 +302,42 @@ function toggleGainAuto() {
 .gain-auto-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  margin-left: 4px;
+  flex-shrink: 0;
 }
 .toggle-switch {
   position: relative;
-  width: 36px;
-  height: 20px;
+  width: 32px;
+  height: 18px;
   border-radius: 99px;
-  background: var(--border);
   border: none;
+  background: #3a424e;
   cursor: pointer;
   padding: 0;
-  transition: background-color 150ms;
-}
-.toggle-switch.on {
-  background: var(--success, #4db6a4);
+  transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  flex-shrink: 0;
 }
 .toggle-switch::after {
   content: "";
   position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 16px;
-  height: 16px;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
   border-radius: 50%;
-  background: #fff;
-  transition: transform 150ms;
+  background: #c5cad1;
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1);
+}
+.toggle-switch.on {
+  background: #2f6a5f;
 }
 .toggle-switch.on::after {
-  transform: translateX(16px);
+  transform: translateX(14px);
+  background: var(--success);
 }
 .gain-auto-text {
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-secondary);
 }
 .mapping-placeholder-text,
@@ -326,5 +370,35 @@ function toggleGainAuto() {
   .toggle-switch::after {
     transition: none !important;
   }
+  .gain-toast {
+    transition: none !important;
+  }
+}
+.gain-toast {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: var(--panel, #1e2530);
+  color: var(--text);
+  font-size: 13px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  z-index: 3000;
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+.gain-toast--error {
+  background: var(--danger, #e25555);
+  color: #fff;
+}
+.gain-toast-enter-active,
+.gain-toast-leave-active {
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+.gain-toast-enter-from,
+.gain-toast-leave-to {
+  opacity: 0;
+  transform: translateX(-50%) translateY(10px);
 }
 </style>

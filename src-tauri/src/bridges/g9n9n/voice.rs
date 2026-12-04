@@ -198,6 +198,22 @@ mod imp {
         VOICE_CHANNEL_READY.load(Ordering::SeqCst)
     }
 
+    /// 语音键按键映射优先：用户配置了 mic→键映射时注入键并返回 true（跳过语音会话）。
+    /// 未配置时返回 false，由调用方回退到 ATVV 语音会话。
+    fn handle_mic_key_mapping(app: &AppHandle) -> bool {
+        let Some(config) = crate::bridges::xiaomi::key_mapping::load_device_config(app, "g9n9n") else {
+            return false;
+        };
+        let vks = crate::bridges::xiaomi::key_mapping::resolve_voice_hotkey(&config);
+        if vks.is_empty() {
+            return false;
+        }
+        // 注入键 + 发 xiaomi-key 事件供 UI 高亮。
+        crate::bridges::xiaomi::key_log::emit_key_and_map(app, "g9n9n", "mic", "语音", true);
+        log::info!("G9N9N VOICE key mapping injected vks={vks:?}");
+        true
+    }
+
     /// 一次语音会话的全部可变状态。回调与保活线程共享。
     struct AtvvVoiceInner {
         /// stop_voice_session 置位后所有回调 no-op。
@@ -597,9 +613,20 @@ mod imp {
         }
 
         let event = match opcode {
-            CTRL_START_SEARCH => VoiceEvent::DeviceStartSearch,
+            CTRL_START_SEARCH => {
+                // 语音键优先走按键映射：用户配置了 mic→键映射时注入键，不启动语音会话。
+                // 未配置时回退到 ATVV 语音会话（按住说话）。
+                if handle_mic_key_mapping(app) {
+                    return;
+                }
+                VoiceEvent::DeviceStartSearch
+            }
             CTRL_AUDIO_START => VoiceEvent::DeviceAudioStart,
-            CTRL_AUDIO_STOP => VoiceEvent::DeviceAudioStop,
+            CTRL_AUDIO_STOP => {
+                // 语音键走按键映射时也要释放键。
+                crate::bridges::xiaomi::key_mapping::on_remote_button(app, "g9n9n", "mic", false);
+                VoiceEvent::DeviceAudioStop
+            }
             _ => {
                 log::debug!("G9N9N ATVV opcode=0x{opcode:02X} ignored");
                 return;

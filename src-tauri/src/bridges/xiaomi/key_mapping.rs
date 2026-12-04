@@ -313,7 +313,7 @@ pub fn resolve_button_action<'a>(
     None
 }
 
-fn load_device_config(app: &AppHandle, device: &str) -> Option<DeviceConfig> {
+pub fn load_device_config(app: &AppHandle, device: &str) -> Option<DeviceConfig> {
     let mgr = app.try_state::<ConfigManager>()?;
     mgr.get_device_config(device).ok()
 }
