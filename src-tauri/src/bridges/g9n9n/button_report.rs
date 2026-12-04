@@ -39,6 +39,7 @@ const INDEXED_USAGES: [u16; 17] = [
     0x0078, // 0F netflix
     0x0079, // 10 custom
     0x0089, // 11 input
+    0x00C1, // 12 mic
 ];
 
 /// 解析一条 G9N9N 按键 ATT 载荷。
@@ -139,6 +140,7 @@ fn index_button(idx: u8) -> Option<&'static str> {
         0x0F => Some("netflix"),
         0x10 => Some("custom"),
         0x11 => Some("input"),
+        0x12 => Some("mic"),
         _ => None,
     }
 }
@@ -163,6 +165,7 @@ fn usage_button(usage: u16) -> Option<&'static str> {
         0x0078 => Some("netflix"),
         0x0079 => Some("custom"),
         0x0089 | 0x0189 => Some("input"),
+        0x00C1 => Some("mic"),
         _ => None,
     }
 }

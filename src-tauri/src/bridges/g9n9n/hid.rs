@@ -291,6 +291,8 @@ pub fn subscribe_hid_over_gatt(
                                 } else {
                                     log::debug!("G9N9N HID parsed, app 未绑定不发射: {action:?}");
                                 }
+                            } else {
+                                log::debug!("G9N9N HID unrecognized payload: {:?}", data);
                             }
                         }
                     }
@@ -421,7 +423,7 @@ mod tests {
     #[test]
     fn unknown_or_bad_payloads_are_ignored() {
         let s = ButtonSession::new();
-        assert_eq!(s.apply(&[0x12]), None); // 未知索引
+        assert_eq!(s.apply(&[0x12]), Some(ButtonAction::Pressed("mic"))); // mic
         assert_eq!(s.apply(&[0x01, 0x00, 0x00, 0x00]), None); // 不支持长度
         assert_eq!(s.apply(&[]), None);
         assert_eq!(s.apply(&[0x03, 0x04]), Some(ButtonAction::Pressed("up")));

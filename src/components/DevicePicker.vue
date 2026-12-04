@@ -15,6 +15,8 @@ import type { BridgeType, DeviceCandidate, DeviceScanResult } from "../types";
 const emit = defineEmits<{
   /** 连接成功：父组件据此关闭弹层并跳到对应设备页 */
   switched: [BridgeType];
+  /** 开始连接：父组件据此禁用关闭按钮 */
+  switching: [];
 }>();
 
 const bridge = useBridgeStore();
@@ -108,6 +110,7 @@ async function waitForConnect(type: BridgeType): Promise<"connected" | "error" |
 async function connect(c: DeviceCandidate) {
   if (busy.value) return;
   busy.value = true;
+  emit("switching");
   setMsg("");
   try {
     await invoke<DeviceCandidate>("select_device", {

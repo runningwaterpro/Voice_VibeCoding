@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted } from "vue";
+import { ref } from "vue";
 import { storeToRefs } from "pinia";
 import { useRouter } from "vue-router";
 import { useGlobalSettingsStore } from "../stores/globalSettings";
@@ -13,27 +13,32 @@ const globalSettings = useGlobalSettingsStore();
 const { settings } = storeToRefs(globalSettings);
 const router = useRouter();
 
+const switching = ref(false);
+
 /** 切换设备后关闭弹层并跳到该设备的页面，用户紧接着就能点连接 */
 async function onDeviceSwitched(type: BridgeType) {
+  switching.value = false;
   emit("close");
   await router.push(type === "g9n9n" ? "/g9n9n" : "/xiaomi");
 }
 
-onMounted(async () => {
-  if (!globalSettings.loaded) {
-    await globalSettings.load();
-  }
-});
+function onSwitching() {
+  switching.value = true;
+}
 </script>
 
 <template>
-  <div class="settings-backdrop" role="presentation" @click.self="emit('close')">
+  <div class="settings-backdrop" role="presentation" @click.self="!switching && emit('close')">
     <div class="settings-sheet" role="dialog" aria-modal="true" aria-labelledby="setTitle">
       <header class="settings-head">
         <h2 id="setTitle">设置</h2>
+        <div v-if="switching" class="switching-indicator">
+          <span class="switching-spinner"></span>
+          <span>正在切换遥控器…</span>
+        </div>
       </header>
 
-      <DevicePicker @switched="onDeviceSwitched" />
+      <DevicePicker @switched="onDeviceSwitched" @switching="onSwitching" />
 
       <div class="settings-list">
         <label class="setting-row">
@@ -87,7 +92,7 @@ onMounted(async () => {
       </div>
 
       <footer class="settings-foot">
-        <button type="button" class="settings-btn close" @click="emit('close')">关闭</button>
+        <button type="button" class="settings-btn close" :disabled="switching" @click="emit('close')">关闭</button>
       </footer>
     </div>
   </div>
@@ -117,29 +122,15 @@ onMounted(async () => {
   animation: sheet-in 180ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 @keyframes sheet-backdrop-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 @keyframes sheet-in {
-  from {
-    opacity: 0;
-    transform: scale(0.97);
-  }
-  to {
-    opacity: 1;
-    transform: scale(1);
-  }
+  from { opacity: 0; transform: scale(0.97); }
+  to { opacity: 1; transform: scale(1); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .settings-backdrop,
-  .settings-sheet,
-  .switch,
-  .switch-knob,
-  .settings-btn {
+  .settings-backdrop, .settings-sheet, .switch, .switch-knob, .settings-btn, .switching-spinner {
     animation: none !important;
     transition: none !important;
     transform: none !important;
@@ -156,6 +147,24 @@ onMounted(async () => {
   font-size: 16px;
   font-weight: 600;
 }
+.switching-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+.switching-spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--border);
+  border-top-color: var(--primary, #4db6a4);
+  border-radius: 50%;
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
 .setting-row {
   display: flex;
   align-items: center;
@@ -165,23 +174,10 @@ onMounted(async () => {
   border-bottom: 1px solid #2a3038;
   cursor: default;
 }
-.setting-row:last-of-type {
-  border-bottom: none;
-}
-.setting-lab {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.setting-lab b {
-  font-weight: 500;
-  font-size: 13.5px;
-}
-.setting-lab span {
-  font-size: 12px;
-  color: var(--text-secondary);
-}
+.setting-row:last-of-type { border-bottom: none; }
+.setting-lab { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.setting-lab b { font-weight: 500; font-size: 13.5px; }
+.setting-lab span { font-size: 12px; color: var(--text-secondary); }
 .switch {
   position: relative;
   width: 40px;
@@ -192,11 +188,7 @@ onMounted(async () => {
   flex-shrink: 0;
   cursor: pointer;
   padding: 0;
-  transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
-    transform 160ms cubic-bezier(0.23, 1, 0.32, 1);
-}
-.switch:active {
-  transform: scale(0.97);
+  transition: background-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
 }
 .switch-knob {
   position: absolute;
@@ -206,17 +198,11 @@ onMounted(async () => {
   height: 16px;
   border-radius: 50%;
   background: #c5cad1;
-  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1),
-    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition: transform 150ms cubic-bezier(0.23, 1, 0.32, 1), background-color 150ms;
   pointer-events: none;
 }
-.switch.on {
-  background: #2f6a5f;
-}
-.switch.on .switch-knob {
-  transform: translateX(18px);
-  background: var(--success, #4db6a4);
-}
+.switch.on { background: #2f6a5f; }
+.switch.on .switch-knob { transform: translateX(18px); background: var(--success, #4db6a4); }
 .settings-foot {
   display: flex;
   justify-content: flex-end;
@@ -234,16 +220,9 @@ onMounted(async () => {
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
-  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1),
-    background-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
-    border-color 150ms cubic-bezier(0.23, 1, 0.32, 1),
-    color 150ms cubic-bezier(0.23, 1, 0.32, 1);
+  transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1), background-color 150ms, color 150ms;
 }
-.settings-btn:hover {
-  color: var(--text);
-  border-color: var(--text-secondary);
-}
-.settings-btn:active {
-  transform: scale(0.97);
-}
+.settings-btn:hover:not(:disabled) { color: var(--text); border-color: var(--text-secondary); }
+.settings-btn:active:not(:disabled) { transform: scale(0.97); }
+.settings-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 </style>
