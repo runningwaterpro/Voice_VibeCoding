@@ -105,7 +105,8 @@ pub fn monitor_connection(
 
 #[cfg(target_os = "windows")]
 fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
-    use windows::core::HSTRING;
+    use windows::core::GUID;
+    use windows::Devices::Bluetooth::GenericAttributeProfile::GattDeviceService;
     use windows::Devices::Enumeration::DeviceInformation;
 
     // WinRT 异步枚举要求调用线程初始化 COM（设备选择 IPC 跑在 tokio
@@ -117,21 +118,26 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
         );
     }
 
-    // 仅枚举已配对的 BLE 设备（AEP 协议选择器 + IsPaired）
-    // BLE 协议 ID：{bb7bb05e-5972-42b5-94fc-76eaa7084d49}（微软文档确认值）
-    let selector = HSTRING::from(
-        "System.Devices.Aep.ProtocolId:={bb7bb05e-5972-42b5-94fc-76eaa7084d49} AND System.Devices.Aep.IsPaired:=True",
-    );
+    // 与小米同款：GATT 服务选择器按 ATVV 服务 UUID 枚举（真机验证：
+    // 2026-12-04 AEP 协议选择器在此机返回空表，GATT 服务选择器有效，
+    // 且设备树上确认存在 ATVV 服务节点）。
+    let selector = GattDeviceService::GetDeviceSelectorFromUuid(GUID::from_u128(
+        crate::bridges::g9n9n::voice::ATVV_SERVICE_UUID,
+    ))
+    .map_err(|e| format!("GetDeviceSelectorFromUuid 失败: {e}"))?;
+
     let collection = DeviceInformation::FindAllAsyncAqsFilter(&selector)
         .map_err(|e| format!("FindAllAsyncAqsFilter 失败: {e}"))?
         .get()
-        .map_err(|e| format!("枚举 BLE 设备失败: {e}"))?;
+        .map_err(|e| format!("枚举 GATT 接口失败: {e}"))?;
 
     let size = collection.Size().map_err(|e| format!("Size 失败: {e}"))?;
     let mut candidates: Vec<G9N9NCandidate> = Vec::new();
-    // 被识别规则筛掉的已配对 BLE 设备：识别规则唯一未知量是 Windows 侧
-    // 设备名，过滤为空时把清单写进日志，一轮即可定稿规则。
+    // 被识别规则筛掉的候选：识别规则唯一未知量是 Windows 侧设备名，
+    // 过滤为空时把清单写进日志，一轮即可定稿规则。
     let mut unmatched: Vec<String> = Vec::new();
+    // 识别命中但 MAC 提取失败的候选（静默丢弃路径，补日志留痕）。
+    let mut mac_failed: Vec<String> = Vec::new();
 
     for i in 0..size {
         let info = collection
@@ -149,7 +155,7 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
             if let Ok(address) = crate::bridges::xiaomi::connect::normalize_bluetooth_address(&mac)
             {
                 if let Ok(address_u64) = crate::bridges::xiaomi::connect::address_to_u64(&address) {
-                    // 同一设备可能枚举出多条 AEP 记录，按地址去重
+                    // 同一设备可能枚举出多条记录，按地址去重
                     if !candidates.iter().any(|c| c.address == address) {
                         candidates.push(G9N9NCandidate {
                             name: name.trim().to_string(),
@@ -157,15 +163,23 @@ fn windows_discover_g9n9n_candidates() -> Result<Vec<G9N9NCandidate>, String> {
                             address_u64,
                         });
                     }
+                    continue;
                 }
             }
         }
+        mac_failed.push(format!("{name} [{id}]"));
     }
     candidates.sort_by(|a, b| a.address.cmp(&b.address));
     if candidates.is_empty() && !unmatched.is_empty() {
         log::warn!(
-            "G9N9N 识别规则未匹配任何候选；已配对 BLE 设备清单（名称 [接口 Id]）：{}",
+            "G9N9N 识别规则未匹配任何候选；暴露 ATVV 服务的设备清单（名称 [接口 Id]）：{}",
             unmatched.join(" ; ")
+        );
+    }
+    if !mac_failed.is_empty() {
+        log::warn!(
+            "G9N9N 识别命中但 MAC 提取失败（已忽略）：{}",
+            mac_failed.join(" ; ")
         );
     }
     Ok(candidates)
